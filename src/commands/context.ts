@@ -5,11 +5,14 @@ import { cacheDir, configDir } from '../config/paths.js';
 import { requestedSessionName } from '../config/environments.js';
 import { ManifestCache } from '../manifest/manifest-cache.js';
 import { ManifestService } from '../manifest/manifest-service.js';
-import { OutputOptions, resolveJsonMode } from '../output/output.js';
+import { OutputOptions, parseFields, resolveJsonMode } from '../output/output.js';
 
 export interface GlobalOptions {
     json?: boolean;
     env?: string;
+    fields?: string;
+    quiet?: boolean;
+    verbose?: boolean;
 }
 
 export interface CommandContext {
@@ -27,5 +30,10 @@ export function buildContext(options: GlobalOptions, env: NodeJS.ProcessEnv = pr
     const sessions: SessionManager = new SessionManager(store, requestedEnv);
     const mcp: McpClient = new McpClient(sessions);
     const manifest: ManifestService = new ManifestService(new ManifestCache(cacheDir(env)), mcp, sessions);
-    return { output: { json: resolveJsonMode(options.json) }, store, sessions, mcp, manifest, requestedEnv };
+    const output: OutputOptions = {
+        json: resolveJsonMode(options.json),
+        fields: parseFields(options.fields),
+        quiet: options.quiet === true
+    };
+    return { output, store, sessions, mcp, manifest, requestedEnv };
 }

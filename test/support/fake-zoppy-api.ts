@@ -30,6 +30,9 @@ export interface FakeCall {
 
 export interface FakeOptions {
     accessTtlSeconds?: number;
+    /** Size limit the upload endpoint enforces (413 above it); the ticket advertises `ticketMaxBytes`. */
+    serverMaxBytes?: number;
+    ticketMaxBytes?: number;
     /** GLOBAL operator: no company until assume_company, and only account tools in the catalog before that. */
     persona?: 'ADMIN' | 'GLOBAL';
 }
@@ -46,6 +49,8 @@ export interface FakeZoppyApi {
     removeTool(name: string): void;
     /** Next confirmed retries find the target changed (STALE) and get a new challenge. */
     staleConfirmations(): void;
+    /** Sheets received by POST /api/mcp/imports/upload (accepted or not). */
+    uploads: FakeUpload[];
     tokenRequests: Array<Record<string, string>>;
     revoked: string[];
     /** Makes every access token issued so far invalid, as an early expiry or a server-side revocation would. */
@@ -54,6 +59,48 @@ export interface FakeZoppyApi {
     grantRevoked(): boolean;
     close(): Promise<void>;
 }
+
+export interface FakeUpload {
+    authorization: string;
+    fileName: string | undefined;
+    content: string;
+    status: number;
+}
+
+const fakeTool = (
+    name: string,
+    domain: string,
+    cliPath: string,
+    effect: FakeTool['effect'],
+    properties: Record<string, unknown>,
+    required: string[] = []
+): FakeTool => ({
+    name,
+    domain,
+    cliPath,
+    effect,
+    description: `${name} (simulada).`,
+    inputSchema: { type: 'object', properties, required }
+});
+
+/** Copilot tasks, async jobs with a poll directive and the sheet import, as zoppy-api publishes them. */
+const WORK_TOOLS: FakeTool[] = [
+    fakeTool(
+        'start_task',
+        'tasks',
+        'tasks.start',
+        'draft',
+        { kind: { type: 'string', enum: ['analyst', 'campaign'] }, brief: { type: 'string' } },
+        ['kind', 'brief']
+    ),
+    fakeTool('get_task', 'tasks', 'tasks.get', 'read', { taskId: { type: 'string' } }, ['taskId']),
+    fakeTool('pause_task', 'tasks', 'tasks.pause', 'draft', { taskId: { type: 'string' } }, ['taskId']),
+    fakeTool('cancel_task', 'tasks', 'tasks.cancel', 'draft', { taskId: { type: 'string' } }, ['taskId']),
+    fakeTool('generate_campaign', 'campanhas', 'campaigns.generate', 'draft', { goal: { type: 'string' } }),
+    fakeTool('poll', 'jobs', 'jobs.poll', 'read', { job: { type: 'string' }, requestId: { type: 'string' } }, ['job', 'requestId']),
+    fakeTool('request_upload_url', 'imports', 'imports.upload-url', 'draft', {}),
+    fakeTool('get_import_mapping', 'imports', 'imports.mapping.get', 'read', { draftId: { type: 'string' } }, ['draftId'])
+];
 
 const TOOLS: FakeTool[] = [
     {
@@ -144,7 +191,10 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
     const grants: Grant[] = [];
     const calls: FakeCall[] = [];
     const persona: 'ADMIN' | 'GLOBAL' = options.persona ?? 'ADMIN';
-    const tools: FakeTool[] = [...TOOLS, DYNAMIC_TOOL, ...(persona === 'GLOBAL' ? COMPANY_TOOLS : [])];
+    const tools: FakeTool[] = [...TOOLS, DYNAMIC_TOOL, ...WORK_TOOLS, ...(persona === 'GLOBAL' ? COMPANY_TOOLS : [])];
+    const work: WorkState = { tasks: new Map(), polls: 0, tickets: new Set(), mappingReads: 0 };
+    const uploads: FakeUpload[] = [];
+    const maxBytes: number = 25 * 1024 * 1024;
     let activeCompany: { id: string; name: string } | null = persona === 'GLOBAL' ? null : ACTIVE_COMPANY;
     let manifestReads = 0;
     let stale = false;
@@ -253,6 +303,22 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
             if (grant) grant.revoked = true;
             return send(200);
         }
+        if (url.pathname === '/api/mcp/imports/upload' && req.method === 'POST') {
+            const authorization: string = req.headers.authorization ?? '';
+            const fileName: string | undefined = body.match(/name="file"; filename="([^"]+)"/)?.[1];
+            const content: string = body.split('\r\n\r\n')[1]?.split('\r\n--')[0] ?? '';
+            const ticket: string = authorization.replace(/^Ticket /, '');
+            const status: number = !work.tickets.delete(ticket)
+                ? 401
+                : Buffer.byteLength(content) > (options.serverMaxBytes ?? maxBytes)
+                  ? 413
+                  : !/\.(csv|xlsx)$/i.test(fileName ?? '')
+                    ? 422
+                    : 202;
+            uploads.push({ authorization, fileName, content, status });
+            if (status === 202) return send(202, { draftId: 'draft-1' });
+            return send(status, { title: 'Erro', message: `Envio recusado (${status}).`, errorType: 'MCP_IMPORT', statusCode: status });
+        }
         if (url.pathname.startsWith('/api/mcp/')) {
             const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
             const grant = accessTokens.get(token);
@@ -309,6 +375,18 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                 activeCompany = company;
                 return send(200, { data: company, activeCompany });
             }
+            if (WORK_TOOLS.some((item: FakeTool) => item.name === name)) {
+                const ticketMax: number = options.ticketMaxBytes ?? maxBytes;
+                return answerWork(
+                    work,
+                    name,
+                    args as Record<string, unknown>,
+                    `${base}/api/mcp/imports/upload`,
+                    ticketMax,
+                    activeCompany,
+                    send
+                );
+            }
             return answerTool(name, args, activeCompany, send);
         }
         send(404, { message: 'not found' });
@@ -330,6 +408,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                 1
             ),
         staleConfirmations: (): void => void (stale = true),
+        uploads,
         expireAccessTokens: (): void => accessTokens.clear(),
         revokeAllGrants: (): void => grants.forEach((g: Grant) => (g.revoked = true)),
         grantRevoked: (): boolean => grants.some((g: Grant) => g.revoked),
@@ -370,6 +449,91 @@ function answerTool(
         });
     }
     send(200, { data: { echo: args }, activeCompany });
+}
+
+interface WorkState {
+    /** Task id → reads so far; the brief decides how it ends. */
+    tasks: Map<string, { brief: string; reads: number }>;
+    polls: number;
+    tickets: Set<string>;
+    mappingReads: number;
+}
+
+const TASK_STEPS = ['Lendo as vendas do mês', 'Comparando com o mês anterior'];
+
+function answerWork(
+    work: WorkState,
+    name: string,
+    args: Record<string, unknown>,
+    uploadUrl: string,
+    ticketMaxBytes: number,
+    activeCompany: { id: string; name: string } | null,
+    send: (status: number, payload?: unknown) => void
+): void {
+    const reply = (data: unknown, extra: Record<string, unknown> = {}): void => send(200, { data, activeCompany, ...extra });
+    if (name === 'start_task') {
+        const id = `7a5c0000-0000-4000-8000-00000000000${work.tasks.size + 1}`;
+        work.tasks.set(id, { brief: String(args.brief ?? ''), reads: 0 });
+        return reply({ task: { id, kind: args.kind, status: 'QUEUED', statusLabel: 'Na fila', progress: null } });
+    }
+    if (name === 'get_task' || name === 'pause_task' || name === 'cancel_task') {
+        const task = work.tasks.get(String(args.taskId));
+        if (!task) return send(404, { title: 'Erro', message: 'Tarefa não encontrada.', errorType: 'NOT_FOUND', statusCode: 404 });
+        return reply({ task: taskView(String(args.taskId), task, name) });
+    }
+    if (name === 'generate_campaign') {
+        return reply(
+            { status: 'PROCESSING', requestId: 'req-1' },
+            { poll: { tool: 'poll', arguments: { job: 'campaign', requestId: 'req-1' } } }
+        );
+    }
+    if (name === 'poll') {
+        work.polls += 1;
+        if (work.polls < 3) return reply({ status: 'PROCESSING', requestId: args.requestId }, { poll: { tool: 'poll', arguments: args } });
+        return reply({ status: 'COMPLETED', result: { campaignId: 'camp-1', name: 'Volta às aulas' } });
+    }
+    if (name === 'request_upload_url') {
+        const ticket = `tkt_${randomBytes(12).toString('hex')}`;
+        work.tickets.add(ticket);
+        return reply({
+            uploadUrl,
+            ticket,
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            maxBytes: ticketMaxBytes,
+            acceptedExtensions: ['csv', 'xlsx'],
+            curl: `curl -X POST '${uploadUrl}' -H 'Authorization: Ticket ${ticket}' -F 'file=@<arquivo>'`,
+            next: 'get_import_mapping'
+        });
+    }
+    work.mappingReads += 1;
+    const ready: boolean = work.mappingReads > 1;
+    return reply({
+        draftId: args.draftId,
+        status: ready ? 'READY' : 'ANALYZING',
+        fileName: 'clientes.csv',
+        mappingText: ready ? 'nome → Nome · email → E-mail' : null,
+        columnsToReview: ready ? ['telefone'] : [],
+        message: ready ? 'Confirme as colunas de columnsToReview.' : 'Ainda analisando.'
+    });
+}
+
+/** "falhar" in the brief ends FAILED, "lenta" never ends; otherwise QUEUED → two RUNNING steps → COMPLETED. */
+function taskView(id: string, task: { brief: string; reads: number }, action: string): Record<string, unknown> {
+    if (action === 'pause_task') return { id, status: 'PAUSED', statusLabel: 'Pausada', progress: null };
+    if (action === 'cancel_task') return { id, status: 'CANCELED', statusLabel: 'Cancelada', progress: null };
+    task.reads += 1;
+    const running = (step: number): Record<string, unknown> => ({
+        id,
+        status: 'RUNNING',
+        statusLabel: 'Em andamento',
+        progress: { step, toolName: 'query_metrics', text: TASK_STEPS[step - 1] ?? 'Trabalhando' }
+    });
+    if (task.brief.includes('lenta')) return running(1);
+    if (task.reads === 1) return { id, status: 'QUEUED', statusLabel: 'Na fila', progress: null };
+    if (task.reads <= 3) return running(task.reads - 1);
+    if (task.brief.includes('falhar'))
+        return { id, status: 'FAILED', statusLabel: 'Falhou', progress: null, failureReason: 'Sem dados de vendas.' };
+    return { id, status: 'COMPLETED', statusLabel: 'Concluída', progress: null, summary: 'Vendas subiram 12% no mês.' };
 }
 
 function loopbackMatches(registered: string, requested: string): boolean {

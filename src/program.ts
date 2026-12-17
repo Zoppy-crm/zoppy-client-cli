@@ -2,8 +2,11 @@ import { Command, CommanderError, InvalidArgumentError, Option } from 'commander
 import { loginCommand, logoutCommand, whoamiCommand } from './commands/auth.js';
 import { buildContext, CommandContext, GlobalOptions } from './commands/context.js';
 import { companyListCommand, companyUseCommand } from './commands/company.js';
-import { attachToolCommands, collect, pathIsKnown } from './commands/tool-commands.js';
+import { GET_TASK, watchOptions } from './commands/follow.js';
+import { importsUploadCommand } from './commands/imports.js';
+import { attachToolCommands, collect, pathIsKnown, ToolExtras } from './commands/tool-commands.js';
 import { callCommand, runToolCommand, schemaCommand, toolsListCommand } from './commands/tools.js';
+import { configureHttpTrace } from './api/http.js';
 import { ToolManifestItem } from './api/mcp-client.js';
 import { ENVIRONMENTS } from './config/environments.js';
 import { CLI_VERSION } from './config/version.js';
@@ -19,12 +22,17 @@ const FIXED_PATHS: readonly string[][] = [
     ['call'],
     ['tools', 'list'],
     ['company', 'list'],
-    ['company', 'use']
+    ['company', 'use'],
+    ['imports', 'upload']
 ];
+
+/** Options this CLI adds to known tools on top of their schema. */
+const TOOL_EXTRAS: ToolExtras = { [GET_TASK]: watchOptions };
 
 export async function run(argv: string[]): Promise<number> {
     const program: Command = buildProgram();
     const typed: TypedCommand = scanArgs(argv.slice(2));
+    configureHttpTrace(typed.options.verbose ? traceToStderr : undefined);
     try {
         await loadToolCommands(program, typed);
         await program.parseAsync(argv);
@@ -32,6 +40,10 @@ export async function run(argv: string[]): Promise<number> {
     } catch (error) {
         return reportError(error, { ...typed.options, ...program.opts<GlobalOptions>() });
     }
+}
+
+function traceToStderr(line: string): void {
+    process.stderr.write(`${line}\n`);
 }
 
 interface TypedCommand {
@@ -48,29 +60,40 @@ async function loadToolCommands(program: Command, typed: TypedCommand): Promise<
     const words: string[] = typed.words[0] === 'help' ? typed.words.slice(1) : typed.words;
     if (FIXED_PATHS.some((path: string[]) => path.every((word: string, index: number) => words[index] === word))) return;
     const ctx: CommandContext = buildContext(typed.options);
-    const runTool = async (tool: ToolManifestItem, args: Record<string, unknown>, yes: boolean): Promise<void> =>
-        runToolCommand(buildContext(program.opts<GlobalOptions>()), tool, args, yes);
+    const runTool = async (
+        tool: ToolManifestItem,
+        args: Record<string, unknown>,
+        yes: boolean,
+        extra: Record<string, unknown>
+    ): Promise<void> => runToolCommand(buildContext(program.opts<GlobalOptions>()), tool, args, yes, extra);
     if (words.length === 0) {
-        attachToolCommands(program, (await ctx.manifest.cachedTools()) ?? [], runTool);
+        attachToolCommands(program, (await ctx.manifest.cachedTools()) ?? [], runTool, TOOL_EXTRAS);
         return;
     }
     let tools: ToolManifestItem[] = await ctx.manifest.tools();
     if (!pathIsKnown(tools, words)) tools = await ctx.manifest.tools({ refresh: true });
-    attachToolCommands(program, tools, runTool);
+    attachToolCommands(program, tools, runTool, TOOL_EXTRAS);
 }
 
-/** Leading command words, skipping the global options; stops at the first option of the command itself. */
+/**
+ * Leading command words (until the first option of the command itself) and the global options wherever they are, before
+ * `--`: they decide the environment, the catalog lookup and the HTTP trace before commander parses anything.
+ */
 function scanArgs(args: string[]): TypedCommand {
     const words: string[] = [];
     const options: GlobalOptions = {};
+    let inWords = true;
     for (let index = 0; index < args.length; index += 1) {
         const arg: string = args[index] as string;
+        if (arg === '--') break;
         if (arg === '--json') options.json = true;
-        else if (arg === '--env') options.env = args[++index];
+        else if (arg === '--quiet') options.quiet = true;
+        else if (arg === '--verbose') options.verbose = true;
+        else if (arg === '--env' || arg === '--fields') options[arg === '--env' ? 'env' : 'fields'] = args[++index];
         else if (arg.startsWith('--env=')) options.env = arg.slice('--env='.length);
-        else if (arg.startsWith('-')) {
-            if (words.length > 0 || arg === '--') break;
-        } else words.push(arg);
+        else if (arg.startsWith('--fields=')) options.fields = arg.slice('--fields='.length);
+        else if (arg.startsWith('-')) inWords = words.length === 0;
+        else if (inWords) words.push(arg);
     }
     return { words, options };
 }
@@ -81,6 +104,9 @@ function buildProgram(): Command {
         .version(CLI_VERSION)
         .option('--json', 'saída JSON (padrão quando a saída não é um terminal)')
         .addOption(new Option('--env <env>', 'ambiente da sessão').choices([...ENVIRONMENTS]))
+        .option('--fields <a,b.c>', 'só esses campos dos dados na saída (caminhos com ponto; numa lista, vale para cada item)')
+        .option('--quiet', 'sem progresso no stderr (erros continuam saindo)')
+        .option('--verbose', 'mostra as requisições HTTP no stderr, com tokens e tickets mascarados')
         .exitOverride()
         .configureOutput({ outputError: () => undefined });
 
@@ -132,6 +158,12 @@ function buildProgram(): Command {
         .description('Assume uma empresa; os comandos passam a operar nela')
         .option('--yes', 'confirma sem perguntar (obrigatório fora de um terminal)')
         .action(async (companyId: string, options: { yes?: boolean }) => companyUseCommand(ctx(), companyId, options));
+
+    const imports: Command = program.command('imports').description('Importação de planilhas (clientes, pedidos)');
+    imports
+        .command('upload <arquivo>')
+        .description('Envia uma planilha CSV ou XLSX e devolve o mapeamento de colunas para revisar (com o ID do rascunho)')
+        .action(async (path: string) => importsUploadCommand(ctx(), path));
 
     return program;
 }

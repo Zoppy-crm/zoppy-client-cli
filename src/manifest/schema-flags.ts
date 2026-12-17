@@ -11,7 +11,18 @@ export interface SchemaFlag {
 type JsonSchema = Record<string, unknown>;
 
 /** Flags every generated command already owns, plus the global ones; a property with one of these names stays reachable by --arg (as does a `no*` property). */
-export const RESERVED_FLAGS: ReadonlySet<string> = new Set(['input', 'arg', 'yes', 'json', 'env', 'help', 'version']);
+export const RESERVED_FLAGS: ReadonlySet<string> = new Set([
+    'input',
+    'arg',
+    'yes',
+    'json',
+    'env',
+    'fields',
+    'quiet',
+    'verbose',
+    'help',
+    'version'
+]);
 
 /**
  * One flag per top-level property of the tool's input schema: `segmentId` becomes `--segment-id`, typed by the schema

@@ -17,14 +17,16 @@ interface LeafOptions {
  * schema. Groups that already exist (`tools`) gain the new leaves; a path already taken by a fixed command keeps it.
  */
 export function attachToolCommands(program: Command, tools: ToolManifestItem[], runTool: ToolRunner): void {
+    const created: Set<Command> = new Set();
     for (const tool of tools) {
         const segments: string[] = (tool.cliPath ?? '').split('.').filter((segment: string) => segment.length > 0);
         if (segments.length === 0) continue;
-        const parent: Command | undefined = ensureGroups(program, segments.slice(0, -1), tool.domain);
+        const parent: Command | undefined = ensureGroups(program, segments.slice(0, -1), created);
         const leaf: string = segments[segments.length - 1] as string;
         if (!parent || findChild(parent, leaf)) continue;
         addLeaf(parent, leaf, tool, runTool);
     }
+    created.forEach((group: Command) => group.description(group.commands.map((command: Command) => command.name()).join(', ')));
 }
 
 /** True when the words typed can only be answered by a manifest that knows them (a tool path or a group of them). */
@@ -36,12 +38,13 @@ export function pathIsKnown(tools: ToolManifestItem[], words: string[]): boolean
     });
 }
 
-function ensureGroups(program: Command, groups: string[], domain: string): Command | undefined {
+function ensureGroups(program: Command, groups: string[], created: Set<Command>): Command | undefined {
     let node: Command = program;
     for (const name of groups) {
         const existing: Command | undefined = findChild(node, name);
         if (existing && !hasSubcommands(existing)) return undefined;
-        node = existing ?? node.command(name).description(`Comandos de ${domain}`);
+        if (!existing) created.add((node = node.command(name)));
+        else node = existing;
     }
     return node;
 }

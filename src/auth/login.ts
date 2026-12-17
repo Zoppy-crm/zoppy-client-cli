@@ -5,7 +5,7 @@ import { discover, DiscoveredServer } from './discovery.js';
 import { startLoopbackReceiver, LoopbackReceiver } from './loopback.js';
 import { exchangeCode, registerClient, TokenResponse } from './oauth-client.js';
 import { createPkcePair, createState, PkcePair } from './pkce.js';
-import { Session, SessionStore, StoreData } from './session-store.js';
+import { emptyStore, Session, SessionStore, StoreData, UnreadableStoreError } from './session-store.js';
 
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
@@ -27,12 +27,23 @@ export async function login(target: EnvironmentTarget, store: SessionStore): Pro
         scope: tokens.scope
     };
     await store.withLock(async () => {
-        const data: StoreData = await store.read();
+        const data: StoreData = await readOrStartOver(store);
         data.sessions[target.name] = session;
         data.activeEnv = target.name;
         await store.write(data);
     });
     return session;
+}
+
+/** A store this machine cannot open holds nothing usable: the fresh login replaces it, saying so. */
+async function readOrStartOver(store: SessionStore): Promise<StoreData> {
+    try {
+        return await store.read();
+    } catch (error) {
+        if (!(error instanceof UnreadableStoreError)) throw error;
+        printInfo(`Aviso: ${store.filePath} não abre nesta máquina e foi substituído; sessões de outros ambientes precisam de novo login.`);
+        return emptyStore();
+    }
 }
 
 async function authorize(server: DiscoveredServer, clientId: string): Promise<TokenResponse> {

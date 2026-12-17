@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -48,5 +48,24 @@ describe('SessionStore', () => {
 
     it('E19 sem arquivo, o store começa vazio', async () => {
         expect(await new SessionStore(dir, 'maquina-a').read()).toEqual({ sessions: {} });
+    });
+
+    it('E26 trava tomada por outro processo (a nossa ficou velha) não é apagada no fim', async () => {
+        const store = new SessionStore(dir, 'maquina-a');
+        const lock = join(dir, 'credentials.lock');
+
+        await store.withLock(async () => {
+            await writeFile(lock, 'dono-novo');
+        });
+
+        expect(await readFile(lock, 'utf8')).toBe('dono-novo');
+    });
+
+    it('E27 a trava própria é removida ao terminar', async () => {
+        const store = new SessionStore(dir, 'maquina-a');
+
+        await store.withLock(async () => undefined);
+
+        expect(await stat(join(dir, 'credentials.lock')).catch(() => undefined)).toBeUndefined();
     });
 });

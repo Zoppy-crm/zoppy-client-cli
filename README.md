@@ -23,7 +23,7 @@ zoppy call accept_opportunity --input aceite.json --yes
 zoppy logout                # revoga o acesso no servidor e apaga a sessão local
 ```
 
-`--env prod|staging|mirror|dev` escolhe o ambiente (padrão `prod`). O `login` descobre o servidor de autorização pelo MCP do ambiente.
+O ambiente é a produção da Zoppy. O `login` descobre o servidor de autorização pelo MCP.
 
 ### Saída
 
@@ -32,7 +32,7 @@ zoppy logout                # revoga o acesso no servidor e apaga a sessão loca
 
 ### Confirmação
 
-Tools `read` e `draft` executam direto. Tools `live` e `irreversible` pedem confirmação `[y/N]` no terminal ou `--yes` fora dele.
+Tools `read` e `draft` executam direto. Tools `live`, `irreversible` ou de efeito que esta versão não conhece pedem confirmação `[y/N]` no terminal ou `--yes` fora dele.
 
 ### Códigos de saída
 
@@ -61,7 +61,13 @@ npm run lint
 npm run typecheck
 ```
 
-Para apontar para uma zoppy-api local, sem o MCP do ambiente:
+Para apontar para outro MCP da Zoppy (ambiente interno), a sessão fica com o host como nome:
+
+```sh
+ZOPPY_MCP_URL=https://<host-do-mcp>/mcp zoppy login
+```
+
+Para apontar para uma zoppy-api local, sem MCP:
 
 ```sh
 ZOPPY_API_URL=http://localhost:8080 ZOPPY_MCP_RESOURCE=http://localhost:3000/mcp zoppy login

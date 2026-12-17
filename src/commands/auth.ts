@@ -1,6 +1,6 @@
 import { login } from '../auth/login.js';
 import { revokeToken } from '../auth/oauth-client.js';
-import { Session, StoreData } from '../auth/session-store.js';
+import { Session, StoreData, UnreadableStoreError } from '../auth/session-store.js';
 import { resolveEnvironment } from '../config/environments.js';
 import { CliError } from '../output/exit-codes.js';
 import { printData, printInfo } from '../output/output.js';
@@ -21,6 +21,21 @@ export async function loginCommand(ctx: CommandContext, envName: string | undefi
 }
 
 export async function logoutCommand(ctx: CommandContext): Promise<void> {
+    try {
+        await logoutSession(ctx);
+    } catch (error) {
+        if (!(error instanceof UnreadableStoreError)) throw error;
+        // Nothing in it can be read, so nothing can be revoked: the grant expires on the server by itself.
+        await ctx.store.withLock(() => ctx.store.remove());
+        printData(
+            { loggedOut: true, revoked: false, storeRemoved: true },
+            ctx.output,
+            () => `Credenciais ilegíveis removidas (${ctx.store.filePath}).`
+        );
+    }
+}
+
+async function logoutSession(ctx: CommandContext): Promise<void> {
     const removed: Session | undefined = await ctx.store.withLock(async () => {
         const data: StoreData = await ctx.store.read();
         const env: string | undefined = ctx.requestedEnv ?? data.activeEnv;

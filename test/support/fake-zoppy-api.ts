@@ -67,7 +67,15 @@ const TOOLS: FakeTool[] = [
         effect: 'irreversible',
         description: 'Aceita uma oportunidade.',
         inputSchema: { type: 'object' }
-    }
+    },
+    ...['invalid_tool', 'forbidden_tool', 'conflict_tool', 'broken_tool'].map((name: string): FakeTool => ({
+        name,
+        domain: 'testes',
+        cliPath: `tests.${name.replace('_tool', '')}`,
+        effect: 'read',
+        description: 'Responde com erro simulado.',
+        inputSchema: { type: 'object' }
+    }))
 ];
 
 export async function startFakeZoppyApi(options: { accessTtlSeconds?: number } = {}): Promise<FakeZoppyApi> {

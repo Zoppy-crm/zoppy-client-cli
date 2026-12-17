@@ -11,7 +11,11 @@ export interface RequestOptions {
     headers?: Record<string, string>;
     json?: unknown;
     form?: Record<string, string>;
+    /** Aborts the request after this long (default 10 s, well under the 30 s after which a session lock counts as stale). */
+    timeoutMs?: number;
 }
+
+export const DEFAULT_TIMEOUT_MS = 10_000;
 
 export async function request(url: string, options: RequestOptions = {}): Promise<HttpResponse> {
     const headers: Record<string, string> = { 'user-agent': userAgent(), accept: 'application/json', ...options.headers };
@@ -23,13 +27,23 @@ export async function request(url: string, options: RequestOptions = {}): Promis
         headers['content-type'] = 'application/x-www-form-urlencoded';
         body = new URLSearchParams(options.form).toString();
     }
-    let response: Response;
+    const timeoutMs: number = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     try {
-        response = await fetch(url, { method: options.method ?? (body === undefined ? 'GET' : 'POST'), headers, body, redirect: 'manual' });
+        const response: Response = await fetch(url, {
+            method: options.method ?? (body === undefined ? 'GET' : 'POST'),
+            headers,
+            body,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(timeoutMs)
+        });
+        return { status: response.status, body: await parseBody(response) };
     } catch (error) {
-        throw new CliError(`Falha de rede ao acessar ${new URL(url).origin}: ${describeCause(error)}`, ExitCode.Transient);
+        const origin: string = new URL(url).origin;
+        if ((error as Error)?.name === 'TimeoutError') {
+            throw new CliError(`${origin} não respondeu em ${Math.round(timeoutMs / 1000)} s.`, ExitCode.Transient);
+        }
+        throw new CliError(`Falha de rede ao acessar ${origin}: ${describeCause(error)}`, ExitCode.Transient);
     }
-    return { status: response.status, body: await parseBody(response) };
 }
 
 /** Raises a CliError carrying the exit code of the HTTP status and the server's own explanation. */

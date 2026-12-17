@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ToolManifestItem } from '../src/api/mcp-client.js';
-import { confirmEffect, ConfirmIo } from '../src/commands/confirm.js';
+import { confirmChallenge, confirmEffect, ConfirmIo } from '../src/commands/confirm.js';
 import { CliError } from '../src/output/exit-codes.js';
 
 const tool = (effect: string): ToolManifestItem => ({
@@ -17,7 +17,7 @@ const io = (interactive: boolean, answer = ''): ConfirmIo & { asked: number } =>
     return state;
 };
 
-const exitCodeOf = async (promise: Promise<void>): Promise<number | undefined> =>
+const exitCodeOf = async (promise: Promise<unknown>): Promise<number | undefined> =>
     promise.then(
         () => undefined,
         (error: unknown) => (error as CliError).exitCode
@@ -51,5 +51,27 @@ describe('confirmEffect', () => {
 
         expect(await exitCodeOf(confirmEffect(tool('live'), true, terminal))).toBeUndefined();
         expect(terminal.asked).toBe(0);
+    });
+});
+
+describe('confirmChallenge (o servidor pediu confirmação: efeito dinâmico)', () => {
+    const challenge = {
+        confirmationId: 'conf-1',
+        summary: 'Editar o workflow ativo "Boas-vindas"',
+        impact: 'Afeta 120 clientes.',
+        effect: 'live'
+    };
+
+    it('E32 no terminal pergunta mostrando o resumo e o impacto do servidor', async () => {
+        const questions: string[] = [];
+        const terminal: ConfirmIo = { interactive: true, ask: async (question: string) => (questions.push(question), 's') };
+
+        expect(await exitCodeOf(confirmChallenge(tool('draft'), challenge, terminal))).toBeUndefined();
+        expect(questions[0]).toContain('Editar o workflow ativo "Boas-vindas"');
+        expect(questions[0]).toContain('Afeta 120 clientes.');
+    });
+
+    it('E33 no terminal, resposta não cancela com 4', async () => {
+        expect(await exitCodeOf(confirmChallenge(tool('draft'), challenge, io(true, 'n')))).toBe(4);
     });
 });

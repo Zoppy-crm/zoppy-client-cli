@@ -22,10 +22,30 @@ interface Grant {
     refreshTokens: Map<string, boolean>;
 }
 
+export interface FakeCall {
+    name: string;
+    args: unknown;
+    confirmationId?: string;
+}
+
+export interface FakeOptions {
+    accessTtlSeconds?: number;
+    /** GLOBAL operator: no company until assume_company, and only account tools in the catalog before that. */
+    persona?: 'ADMIN' | 'GLOBAL';
+}
+
 export interface FakeZoppyApi {
     url: string;
     resource: string;
-    calls: Array<{ name: string; args: unknown }>;
+    calls: FakeCall[];
+    /** How many times GET /api/mcp/tools was served. */
+    manifestReads(): number;
+    /** Publishes a tool on the server, as a zoppy-api deploy would. */
+    addTool(tool: FakeTool): void;
+    /** Takes a tool out of the server while a client may still have it cached. */
+    removeTool(name: string): void;
+    /** Next confirmed retries find the target changed (STALE) and get a new challenge. */
+    staleConfirmations(): void;
     tokenRequests: Array<Record<string, string>>;
     revoked: string[];
     /** Makes every access token issued so far invalid, as an early expiry or a server-side revocation would. */
@@ -78,13 +98,58 @@ const TOOLS: FakeTool[] = [
     }))
 ];
 
-export async function startFakeZoppyApi(options: { accessTtlSeconds?: number } = {}): Promise<FakeZoppyApi> {
+const COMPANY_TOOLS: FakeTool[] = [
+    {
+        name: 'list_my_companies',
+        domain: 'conta',
+        cliPath: 'account.companies.list',
+        effect: 'read',
+        description: 'Lista empresas que o operador pode assumir.',
+        inputSchema: { type: 'object', properties: { searchText: { type: 'string' }, page: { type: 'integer' } } }
+    },
+    {
+        name: 'assume_company',
+        domain: 'conta',
+        cliPath: 'account.companies.assume',
+        effect: 'live',
+        description: 'Assume uma empresa.',
+        inputSchema: { type: 'object', properties: { companyId: { type: 'string' } }, required: ['companyId'] }
+    }
+];
+
+/** Static effect draft, but editing an active workflow is live: the server decides per call (effectOf). */
+const DYNAMIC_TOOL: FakeTool = {
+    name: 'update_workflow',
+    domain: 'workflows',
+    cliPath: 'workflows.update',
+    effect: 'draft',
+    description: 'Edita um workflow.',
+    inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'string' }, name: { type: 'string' }, confirmationId: { type: 'string' } },
+        required: ['id']
+    }
+};
+
+const COMPANIES = [
+    { id: 'c0ffee00-0000-4000-8000-000000000001', name: 'Loja Exemplo' },
+    { id: 'c0ffee00-0000-4000-8000-000000000002', name: 'Outra Loja' }
+];
+
+export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<FakeZoppyApi> {
     const resource = 'http://localhost:3000/mcp';
     const clients = new Map<string, string[]>();
     const codes = new Map<string, { clientId: string; redirectUri: string; challenge: string; resource: string }>();
     const accessTokens = new Map<string, Grant>();
     const grants: Grant[] = [];
-    const calls: Array<{ name: string; args: unknown }> = [];
+    const calls: FakeCall[] = [];
+    const persona: 'ADMIN' | 'GLOBAL' = options.persona ?? 'ADMIN';
+    const tools: FakeTool[] = [...TOOLS, DYNAMIC_TOOL, ...(persona === 'GLOBAL' ? COMPANY_TOOLS : [])];
+    let activeCompany: { id: string; name: string } | null = persona === 'GLOBAL' ? null : ACTIVE_COMPANY;
+    let manifestReads = 0;
+    let stale = false;
+    let challenges = 0;
+    const pending = new Map<string, string>();
     const tokenRequests: Array<Record<string, string>> = [];
     const revoked: string[] = [];
     let base = '';
@@ -192,11 +257,59 @@ export async function startFakeZoppyApi(options: { accessTtlSeconds?: number } =
             const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
             const grant = accessTokens.get(token);
             if (!grant || grant.revoked) return send(401, { error: 'invalid_token' });
-            if (url.pathname === '/api/mcp/tools' && req.method === 'GET') return send(200, TOOLS);
+            const visible = (): FakeTool[] =>
+                activeCompany ? tools : tools.filter((tool: FakeTool) => tool.domain === 'conta' || tool.name === 'whoami');
+            if (url.pathname === '/api/mcp/tools' && req.method === 'GET') {
+                manifestReads += 1;
+                return send(200, visible());
+            }
             const name = decodeURIComponent(url.pathname.replace('/api/mcp/tools/', ''));
-            const args = (JSON.parse(body || '{}') as { arguments?: unknown }).arguments ?? {};
-            calls.push({ name, args });
-            return answerTool(name, args, send);
+            const parsed = JSON.parse(body || '{}') as { arguments?: Record<string, unknown>; confirmationId?: string };
+            const args = parsed.arguments ?? {};
+            calls.push({ name, args, ...(parsed.confirmationId ? { confirmationId: parsed.confirmationId } : {}) });
+            const tool = visible().find((item: FakeTool) => item.name === name);
+            if (!tool) {
+                return send(404, {
+                    title: 'Tool não encontrada',
+                    message: `Tool ${name} não existe.`,
+                    errorType: 'MCP_TOOL_NOT_FOUND',
+                    statusCode: 404
+                });
+            }
+            // Server-side confirmation (MCP_SERVER_CONFIRMATION_EXTERNAL_ENABLED): live tools, and update_workflow on an active workflow.
+            if (tool.effect === 'live' || tool.effect === 'irreversible' || (tool.name === 'update_workflow' && args.id === 'wf-ativo')) {
+                const fingerprint = JSON.stringify([name, args]);
+                const id = parsed.confirmationId;
+                if (!id || pending.get(id) !== fingerprint || stale) {
+                    const confirmationId = `conf-${(challenges += 1)}`;
+                    pending.set(confirmationId, fingerprint);
+                    return send(409, {
+                        title: 'Confirmação necessária',
+                        message: 'Esta ação precisa de confirmação.',
+                        errorType: 'CONFIRMATION_REQUIRED',
+                        statusCode: 409,
+                        details: {
+                            problems: [],
+                            confirmationId,
+                            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+                            summary: tool.name === 'update_workflow' ? 'Editar o workflow ativo "Boas-vindas"' : `Executar ${tool.name}`,
+                            impact: tool.name === 'update_workflow' ? 'Muda o fluxo de 120 clientes em andamento.' : undefined,
+                            toolName: tool.name,
+                            effect: 'live'
+                        }
+                    });
+                }
+                pending.delete(id);
+            }
+            if (name === 'list_my_companies') return send(200, { data: { data: COMPANIES, total: COMPANIES.length }, activeCompany });
+            if (name === 'assume_company') {
+                const company = COMPANIES.find((item) => item.id === args.companyId);
+                if (!company)
+                    return send(404, { title: 'Erro', message: 'Empresa não encontrada.', errorType: 'NOT_FOUND', statusCode: 404 });
+                activeCompany = company;
+                return send(200, { data: company, activeCompany });
+            }
+            return answerTool(name, args, activeCompany, send);
         }
         send(404, { message: 'not found' });
     });
@@ -209,6 +322,14 @@ export async function startFakeZoppyApi(options: { accessTtlSeconds?: number } =
         calls,
         tokenRequests,
         revoked,
+        manifestReads: (): number => manifestReads,
+        addTool: (tool: FakeTool): void => void tools.push(tool),
+        removeTool: (name: string): void =>
+            void tools.splice(
+                tools.findIndex((tool: FakeTool) => tool.name === name),
+                1
+            ),
+        staleConfirmations: (): void => void (stale = true),
         expireAccessTokens: (): void => accessTokens.clear(),
         revokeAllGrants: (): void => grants.forEach((g: Grant) => (g.revoked = true)),
         grantRevoked: (): boolean => grants.some((g: Grant) => g.revoked),
@@ -222,14 +343,19 @@ export async function startFakeZoppyApi(options: { accessTtlSeconds?: number } =
 
 const ACTIVE_COMPANY = { id: 'c0ffee00-0000-4000-8000-000000000001', name: 'Loja Exemplo' };
 
-function answerTool(name: string, args: unknown, send: (status: number, payload?: unknown) => void): void {
+function answerTool(
+    name: string,
+    args: unknown,
+    activeCompany: { id: string; name: string } | null,
+    send: (status: number, payload?: unknown) => void
+): void {
     if (name === 'whoami') {
         return send(200, {
             data: {
                 user: { id: 'u-1', name: 'Maria Silva', email: 'maria@example.test', role: 'ADMIN' },
-                company: { ...ACTIVE_COMPANY, url: null }
+                company: activeCompany ? { ...activeCompany, url: null } : null
             },
-            activeCompany: ACTIVE_COMPANY
+            activeCompany
         });
     }
     const failures: Record<string, number> = { forbidden_tool: 403, conflict_tool: 409, broken_tool: 500, invalid_tool: 422 };
@@ -243,10 +369,7 @@ function answerTool(name: string, args: unknown, send: (status: number, payload?
             details: { problems: [{ item: 'resource', message: 'valor inválido', expected: 'segments' }] }
         });
     }
-    if (!TOOLS.some((tool: FakeTool) => tool.name === name)) {
-        return send(404, { title: 'Tool não encontrada', message: `Tool ${name} não existe.`, errorType: 'MCP', statusCode: 404 });
-    }
-    send(200, { data: { echo: args }, activeCompany: ACTIVE_COMPANY });
+    send(200, { data: { echo: args }, activeCompany });
 }
 
 function loopbackMatches(registered: string, requested: string): boolean {

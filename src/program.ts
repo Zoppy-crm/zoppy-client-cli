@@ -1,20 +1,78 @@
-import { Command, CommanderError, Option } from 'commander';
+import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 import { loginCommand, logoutCommand, whoamiCommand } from './commands/auth.js';
 import { buildContext, CommandContext, GlobalOptions } from './commands/context.js';
-import { callCommand, schemaCommand, toolsListCommand } from './commands/tools.js';
+import { companyListCommand, companyUseCommand } from './commands/company.js';
+import { attachToolCommands, collect, pathIsKnown } from './commands/tool-commands.js';
+import { callCommand, runToolCommand, schemaCommand, toolsListCommand } from './commands/tools.js';
+import { ToolManifestItem } from './api/mcp-client.js';
 import { ENVIRONMENTS } from './config/environments.js';
 import { CLI_VERSION } from './config/version.js';
 import { CliError, ExitCode } from './output/exit-codes.js';
 import { resolveJsonMode } from './output/output.js';
 
+/** Commands that never need the catalog: they run without touching the network before their own action. */
+const FIXED_PATHS: readonly string[][] = [
+    ['login'],
+    ['logout'],
+    ['whoami'],
+    ['schema'],
+    ['call'],
+    ['tools', 'list'],
+    ['company', 'list'],
+    ['company', 'use']
+];
+
 export async function run(argv: string[]): Promise<number> {
     const program: Command = buildProgram();
+    const typed: TypedCommand = scanArgs(argv.slice(2));
     try {
+        await loadToolCommands(program, typed);
         await program.parseAsync(argv);
         return ExitCode.Ok;
     } catch (error) {
-        return reportError(error, program.opts<GlobalOptions>());
+        return reportError(error, { ...typed.options, ...program.opts<GlobalOptions>() });
     }
+}
+
+interface TypedCommand {
+    words: string[];
+    options: GlobalOptions;
+}
+
+/**
+ * The tree under the fixed commands comes from the catalog (`cliPath`). The catalog is read only when the words typed
+ * need it; help without a command uses whatever is cached, without network. A path the cache does not know triggers one
+ * refetch, so a tool published on the server becomes a command without a new release.
+ */
+async function loadToolCommands(program: Command, typed: TypedCommand): Promise<void> {
+    const words: string[] = typed.words[0] === 'help' ? typed.words.slice(1) : typed.words;
+    if (FIXED_PATHS.some((path: string[]) => path.every((word: string, index: number) => words[index] === word))) return;
+    const ctx: CommandContext = buildContext(typed.options);
+    const runTool = async (tool: ToolManifestItem, args: Record<string, unknown>, yes: boolean): Promise<void> =>
+        runToolCommand(buildContext(program.opts<GlobalOptions>()), tool, args, yes);
+    if (words.length === 0) {
+        attachToolCommands(program, (await ctx.manifest.cachedTools()) ?? [], runTool);
+        return;
+    }
+    let tools: ToolManifestItem[] = await ctx.manifest.tools();
+    if (!pathIsKnown(tools, words)) tools = await ctx.manifest.tools({ refresh: true });
+    attachToolCommands(program, tools, runTool);
+}
+
+/** Leading command words, skipping the global options; stops at the first option of the command itself. */
+function scanArgs(args: string[]): TypedCommand {
+    const words: string[] = [];
+    const options: GlobalOptions = {};
+    for (let index = 0; index < args.length; index += 1) {
+        const arg: string = args[index] as string;
+        if (arg === '--json') options.json = true;
+        else if (arg === '--env') options.env = args[++index];
+        else if (arg.startsWith('--env=')) options.env = arg.slice('--env='.length);
+        else if (arg.startsWith('-')) {
+            if (words.length > 0 || arg === '--') break;
+        } else words.push(arg);
+    }
+    return { words, options };
 }
 
 function buildProgram(): Command {
@@ -46,7 +104,8 @@ function buildProgram(): Command {
         .command('list')
         .description('Lista as tools disponíveis')
         .option('--domain <domain>', 'filtra por domínio')
-        .action(async (options: { domain?: string }) => toolsListCommand(ctx(), options.domain));
+        .option('--refresh', 'ignora o cache e busca o catálogo no servidor')
+        .action(async (options: { domain?: string; refresh?: boolean }) => toolsListCommand(ctx(), options));
 
     program
         .command('schema <tool>')
@@ -61,11 +120,26 @@ function buildProgram(): Command {
         .option('--yes', 'confirma ações live/irreversible sem perguntar')
         .action(async (name: string, options: { input?: string; arg: string[]; yes?: boolean }) => callCommand(ctx(), name, options));
 
+    const company: Command = program.command('company').description('Empresa ativa da sessão (operador Zoppy, persona GLOBAL)');
+    company
+        .command('list')
+        .description('Lista as empresas que você pode assumir')
+        .option('--search <texto>', 'filtra pelo nome')
+        .option('--page <n>', 'página', (value: string) => positiveInteger(value))
+        .action(async (options: { search?: string; page?: number }) => companyListCommand(ctx(), options));
+    company
+        .command('use <companyId>')
+        .description('Assume uma empresa; os comandos passam a operar nela')
+        .option('--yes', 'confirma sem perguntar (obrigatório fora de um terminal)')
+        .action(async (companyId: string, options: { yes?: boolean }) => companyUseCommand(ctx(), companyId, options));
+
     return program;
 }
 
-function collect(value: string, previous: string[]): string[] {
-    return [...previous, value];
+function positiveInteger(value: string): number {
+    const parsed: number = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1) throw new InvalidArgumentError('esperado um inteiro positivo.');
+    return parsed;
 }
 
 function reportError(error: unknown, options: GlobalOptions): number {

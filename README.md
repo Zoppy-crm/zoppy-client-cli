@@ -23,6 +23,29 @@ zoppy call accept_opportunity --input aceite.json --yes
 zoppy logout                # revoga o acesso no servidor e apaga a sessão local
 ```
 
+### Comandos do catálogo
+
+Cada tool vira um comando pelo seu `cliPath`, com uma flag por propriedade do `inputSchema` (`segmentId` vira `--segment-id`). `--input`, `--arg` e `--yes` valem em todos; as flags sobrescrevem o `--input`.
+
+```sh
+zoppy account whoami
+zoppy segments create --input segmento.json
+zoppy resources list --resource segments
+zoppy workflows update --id <id> --name "Boas-vindas" --yes
+zoppy segments --help       # comandos do grupo, gerados do catálogo
+```
+
+Tool nova publicada na Zoppy aparece como comando sem atualizar a CLI. O catálogo fica em cache em `~/.cache/zoppy/manifest.json` (ou `$XDG_CACHE_HOME/zoppy`, ou `$ZOPPY_CACHE_DIR`) por até 1 hora. Ele é relido quando muda o login, o escopo, a empresa ativa ou a versão da CLI, quando o comando digitado não está no cache e quando o servidor diz que a tool não existe. Para forçar a releitura, use `zoppy tools list --refresh`.
+
+### Empresa ativa (operador Zoppy)
+
+```sh
+zoppy company list --search loja
+zoppy company use <companyId> --yes
+```
+
+Só para a persona GLOBAL. Assumir uma empresa tem efeito real, então segue a mesma regra de confirmação: pergunta no terminal e exige `--yes` fora dele. Depois da troca, o catálogo é relido para a empresa nova.
+
 O ambiente é a produção da Zoppy. O `login` descobre o servidor de autorização pelo MCP.
 
 ### Saída
@@ -33,6 +56,8 @@ O ambiente é a produção da Zoppy. O `login` descobre o servidor de autorizaç
 ### Confirmação
 
 Tools `read` e `draft` executam direto. Tools `live`, `irreversible` ou de efeito que esta versão não conhece pedem confirmação `[y/N]` no terminal ou `--yes` fora dele.
+
+Algumas tools só sabem o efeito na hora (editar um workflow ativo é `live`, editar um rascunho não). Nesse caso o servidor pede confirmação, e a CLI mostra o resumo e o impacto que ele mandou e pergunta no terminal. Fora do terminal, sai com 4 sem `--yes`. Confirmado, a CLI repete a chamada com o identificador da confirmação, sem flag de token para você preencher. Se o alvo mudou entre a confirmação e a execução, nada é alterado e a CLI sai com 6.
 
 ### Códigos de saída
 

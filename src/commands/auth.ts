@@ -50,12 +50,14 @@ async function logoutSession(ctx: CommandContext): Promise<void> {
         printData({ loggedOut: false }, ctx.output, () => 'Nenhuma sessão ativa.');
         return;
     }
+    await ctx.manifest.forget(removed.env);
     const revoked: boolean = await revokeQuietly(removed);
     printData({ loggedOut: true, env: removed.env, revoked }, ctx.output, () => `Sessão de ${removed.env} encerrada.`);
 }
 
 export async function whoamiCommand(ctx: CommandContext): Promise<void> {
     const result = await ctx.mcp.callTool('whoami', {});
+    await ctx.manifest.observeCompany(result.activeCompany?.id ?? null);
     const session: Session = await ctx.sessions.current();
     const data: Record<string, unknown> = (result.data ?? {}) as Record<string, unknown>;
     const view: Record<string, unknown> = {

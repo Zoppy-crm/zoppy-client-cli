@@ -114,7 +114,10 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(JSON.parse(refused.stderr).error.message).toContain('--yes');
         expect(callsAfterRefusal).toBe(0);
         expect(accepted.code).toBe(0);
-        expect(api.calls).toEqual([{ name: 'accept_opportunity', args: { opportunityId: 'opp-1' } }]);
+        expect(api.calls).toEqual([
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-1' } },
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-1' }
+        ]);
     });
 
     it.each([

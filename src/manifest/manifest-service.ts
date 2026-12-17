@@ -52,11 +52,19 @@ export class ManifestService {
     public async find(name: string): Promise<ToolManifestItem> {
         const tool: ToolManifestItem | undefined = await this.lookup((item: ToolManifestItem) => item.name === name);
         if (tool) return tool;
-        throw new CliError(`Tool "${name}" não existe ou não está disponível para esta sessão. Veja "zoppy tools list".`, ExitCode.NotFound);
+        throw new CliError(
+            `Tool "${name}" não existe ou não está disponível para esta sessão. Veja "zoppy tools list".`,
+            ExitCode.NotFound
+        );
     }
 
     public async lookup(match: (tool: ToolManifestItem) => boolean): Promise<ToolManifestItem | undefined> {
         return (await this.tools()).find(match) ?? (await this.tools({ refresh: true })).find(match);
+    }
+
+    /** Logout: the catalog of a session that no longer exists is not kept around. */
+    public async forget(env: string): Promise<void> {
+        await this.cache.remove(env);
     }
 
     public async invalidate(): Promise<void> {

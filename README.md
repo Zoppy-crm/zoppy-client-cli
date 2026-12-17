@@ -60,7 +60,7 @@ zoppy tasks pause <taskId>
 zoppy tasks cancel <taskId>
 ```
 
-O pedido vai em `--brief` (o nome do campo no catálogo). `--watch` relê a tarefa a cada `--interval` segundos (padrão 3, mínimo 1) e escreve uma linha no stderr a cada mudança de status ou de passo. Concluída, sai com 0. Se falhar, for cancelada ou pausada, o estado final vai para o stdout e a CLI sai com 1, com o motivo no erro. Ctrl+C só para de acompanhar (saída 130): a tarefa continua, e a mensagem diz como pausar ou cancelar.
+O pedido vai em `--brief` (o nome do campo no catálogo). `--watch` relê a tarefa a cada `--interval` segundos (padrão 3, mínimo 1) e escreve uma linha no stderr a cada mudança de status ou de passo. Concluída, sai com 0. Se falhar, for cancelada ou pausada, o estado final vai para o stdout e a CLI sai com 1, com o motivo no erro. Ctrl+C só para de acompanhar (saída 130), sem esperar a leitura em curso: a tarefa continua, e a mensagem diz como pausar ou cancelar.
 
 Tools assíncronas (gerar campanha, prévia de segmento) respondem "processando" com uma diretiva `poll`. A CLI segue a diretiva até o resultado, com o progresso no stderr, e devolve só o resultado. Ctrl+C deixa o trabalho rodando e mostra o `zoppy call poll ...` para buscar o resultado depois.
 
@@ -72,13 +72,15 @@ zoppy imports upload ./clientes.csv --json
 
 Pede o ticket de envio (`request_upload_url`), confere formato (CSV ou XLSX) e tamanho antes de gastar o ticket, envia o arquivo e espera a análise. A saída é o mapeamento de colunas para revisar (`get_import_mapping`), com o `draftId` do rascunho. O ticket não aparece na saída.
 
+Se a análise falhar, o rascunho vai para o stdout e a saída é 1. Se ainda estiver em análise depois de cerca de um minuto, a saída é 7. Com Ctrl+C, a saída é 130. Nos três casos, a mensagem traz o `draftId` e o comando para consultar depois (`zoppy imports mapping get <draftId>`).
+
 ### Saída
 
 - Em terminal, saída legível. Fora de terminal (pipe, agente, CI) ou com `--json`, JSON puro no stdout.
 - stdout só leva dados; progresso, avisos e erros vão para o stderr (em JSON quando a saída é JSON).
 - `--fields task.status,task.summary`: só esses caminhos dos dados (com ponto para descer; numa lista, vale para cada item). Sem `--fields`, a saída é o envelope `{ data, activeCompany }`.
 - `--quiet`: sem progresso no stderr; erros continuam saindo.
-- `--verbose`: cada requisição HTTP no stderr (método, URL, cabeçalhos, corpo, status e tempo). Bearer, refresh token, ticket de upload, código e verifier do OAuth aparecem como `[redacted]`; do arquivo enviado, só o nome e o tamanho.
+- `--verbose`: cada requisição HTTP no stderr (método, URL, cabeçalhos, corpo, status e tempo). Bearer, refresh token, ticket de upload, `confirmationId`, código e verifier do OAuth aparecem como `[redacted]`; do arquivo enviado, só o nome e o tamanho.
 - As opções globais valem antes ou depois do comando.
 
 ### Confirmação
@@ -89,17 +91,17 @@ No terminal, a pergunta mostra a empresa ativa (a última vista pela CLI). Algum
 
 ### Códigos de saída
 
-| Código | Significado                                        |
-| ------ | -------------------------------------------------- |
-| 0      | sucesso                                            |
-| 1      | erro genérico                                      |
-| 2      | argumento ou schema inválido (400/413/422)         |
-| 3      | não autenticado ou sessão expirada (401)           |
-| 4      | sem permissão (403) ou confirmação `--yes` ausente |
-| 5      | não encontrado (404)                               |
-| 6      | conflito (409)                                     |
-| 7      | erro transitório ou de rede (429/5xx)              |
-| 130    | Ctrl+C no `--watch` ou na espera do `poll`         |
+| Código | Significado                                              |
+| ------ | -------------------------------------------------------- |
+| 0      | sucesso                                                  |
+| 1      | erro genérico                                            |
+| 2      | argumento ou schema inválido (400/413/422)               |
+| 3      | não autenticado ou sessão expirada (401)                 |
+| 4      | sem permissão (403) ou confirmação `--yes` ausente       |
+| 5      | não encontrado (404)                                     |
+| 6      | conflito (409)                                           |
+| 7      | erro transitório ou de rede (429/5xx)                    |
+| 130    | Ctrl+C no `--watch`, no `poll` ou na análise da planilha |
 
 ### Sessão
 

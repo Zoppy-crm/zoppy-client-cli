@@ -35,6 +35,8 @@ export interface FakeOptions {
     ticketMaxBytes?: number;
     /** GLOBAL operator: no company until assume_company, and only account tools in the catalog before that. */
     persona?: 'ADMIN' | 'GLOBAL';
+    /** How the sheet analysis ends after the first ANALYZING read (default READY); ANALYZING never ends. */
+    mapping?: 'READY' | 'FAILED' | 'ANALYZING';
 }
 
 export interface FakeZoppyApi {
@@ -51,6 +53,8 @@ export interface FakeZoppyApi {
     staleConfirmations(): void;
     /** Sheets received by POST /api/mcp/imports/upload (accepted or not). */
     uploads: FakeUpload[];
+    /** Tool calls the server received and never answered (task "travada" after its first read). */
+    hangingCalls(): number;
     tokenRequests: Array<Record<string, string>>;
     revoked: string[];
     /** Makes every access token issued so far invalid, as an early expiry or a server-side revocation would. */
@@ -192,7 +196,14 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
     const calls: FakeCall[] = [];
     const persona: 'ADMIN' | 'GLOBAL' = options.persona ?? 'ADMIN';
     const tools: FakeTool[] = [...TOOLS, DYNAMIC_TOOL, ...WORK_TOOLS, ...(persona === 'GLOBAL' ? COMPANY_TOOLS : [])];
-    const work: WorkState = { tasks: new Map(), polls: 0, tickets: new Set(), mappingReads: 0 };
+    const work: WorkState = {
+        tasks: new Map(),
+        polls: 0,
+        tickets: new Set(),
+        mappingReads: 0,
+        hanging: 0,
+        mapping: options.mapping ?? 'READY'
+    };
     const uploads: FakeUpload[] = [];
     const maxBytes: number = 25 * 1024 * 1024;
     let activeCompany: { id: string; name: string } | null = persona === 'GLOBAL' ? null : ACTIVE_COMPANY;
@@ -409,6 +420,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
             ),
         staleConfirmations: (): void => void (stale = true),
         uploads,
+        hangingCalls: (): number => work.hanging,
         expireAccessTokens: (): void => accessTokens.clear(),
         revokeAllGrants: (): void => grants.forEach((g: Grant) => (g.revoked = true)),
         grantRevoked: (): boolean => grants.some((g: Grant) => g.revoked),
@@ -457,6 +469,8 @@ interface WorkState {
     polls: number;
     tickets: Set<string>;
     mappingReads: number;
+    hanging: number;
+    mapping: 'READY' | 'FAILED' | 'ANALYZING';
 }
 
 const TASK_STEPS = ['Lendo as vendas do mês', 'Comparando com o mês anterior'];
@@ -479,6 +493,7 @@ function answerWork(
     if (name === 'get_task' || name === 'pause_task' || name === 'cancel_task') {
         const task = work.tasks.get(String(args.taskId));
         if (!task) return send(404, { title: 'Erro', message: 'Tarefa não encontrada.', errorType: 'NOT_FOUND', statusCode: 404 });
+        if (name === 'get_task' && task.brief.includes('travada') && task.reads >= 1) return void (work.hanging += 1);
         return reply({ task: taskView(String(args.taskId), task, name) });
     }
     if (name === 'generate_campaign') {
@@ -506,10 +521,11 @@ function answerWork(
         });
     }
     work.mappingReads += 1;
-    const ready: boolean = work.mappingReads > 1;
+    const status: string = work.mappingReads > 1 ? work.mapping : 'ANALYZING';
+    const ready: boolean = status === 'READY';
     return reply({
         draftId: args.draftId,
-        status: ready ? 'READY' : 'ANALYZING',
+        status,
         fileName: 'clientes.csv',
         mappingText: ready ? 'nome → Nome · email → E-mail' : null,
         columnsToReview: ready ? ['telefone'] : [],
@@ -517,7 +533,7 @@ function answerWork(
     });
 }
 
-/** "falhar" in the brief ends failed, "lenta" never ends; otherwise queued → two running steps → completed (lowercase, as zoppy-api). */
+/** "falhar" in the brief ends failed, "lenta" never ends, "travada" stops answering after the first read; otherwise queued → two running steps → completed (lowercase, as zoppy-api). */
 function taskView(id: string, task: { brief: string; reads: number }, action: string): Record<string, unknown> {
     if (action === 'pause_task') return { id, status: 'paused', statusLabel: 'pausada', progress: null };
     if (action === 'cancel_task') return { id, status: 'canceled', statusLabel: 'cancelada', progress: null };

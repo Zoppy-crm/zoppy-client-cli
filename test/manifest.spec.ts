@@ -71,6 +71,20 @@ describe('ManifestService', () => {
         expect(fetches).toBe(2);
     });
 
+    it('M5 a empresa ativa sobrevive ao refetch do catálogo (company use, TTL) e não passa para outro login', async () => {
+        await service.tools();
+        await service.observeCompany({ id: 'c-2', name: 'Loja Dois' });
+        await service.invalidate();
+        await service.tools();
+        clock += MANIFEST_TTL_MS;
+        await service.tools();
+
+        expect(fetches).toBe(3);
+        expect(await service.activeCompany()).toEqual({ id: 'c-2', name: 'Loja Dois' });
+        session = { ...session, clientId: 'dcr_2' };
+        expect(await service.activeCompany()).toBeUndefined();
+    });
+
     it('M4 cachedTools não busca na rede', async () => {
         expect(await service.cachedTools()).toBeUndefined();
         expect(fetches).toBe(0);

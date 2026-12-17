@@ -15,6 +15,14 @@ export interface ToolManifestItem {
     annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
+interface ApiCall {
+    method: string;
+    path: string;
+    json?: unknown;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+}
+
 interface Authorization {
     session: Session;
     token: string;
@@ -54,15 +62,20 @@ export class McpClient {
     public constructor(private readonly sessions: SessionManager) {}
 
     public async listTools(): Promise<ToolManifestItem[]> {
-        const response: HttpResponse = await this.authorized('GET', '/api/mcp/tools');
+        const response: HttpResponse = await this.authorized({ method: 'GET', path: '/api/mcp/tools' });
         if (response.status !== 200) failFromResponse(response, 'Falha ao ler o catálogo de tools');
         return response.body as ToolManifestItem[];
     }
 
-    public async callTool(name: string, args: Record<string, unknown>, confirmationId?: string): Promise<ToolCallResult> {
+    public async callTool(
+        name: string,
+        args: Record<string, unknown>,
+        confirmationId?: string,
+        signal?: AbortSignal
+    ): Promise<ToolCallResult> {
         const path: string = `/api/mcp/tools/${encodeURIComponent(name)}`;
         const body: Record<string, unknown> = confirmationId ? { arguments: args, confirmationId } : { arguments: args };
-        const response: HttpResponse = await this.authorized('POST', path, body, TOOL_CALL_TIMEOUT_MS);
+        const response: HttpResponse = await this.authorized({ method: 'POST', path, json: body, timeoutMs: TOOL_CALL_TIMEOUT_MS, signal });
         if (response.status === 409) {
             const challenge: ConfirmationChallenge | undefined = challengeOf(response.body);
             if (challenge) throw new ConfirmationRequiredError(challenge, response.body);
@@ -72,20 +85,21 @@ export class McpClient {
     }
 
     /** One transparent retry after a 401: the access token may have been revoked or expired early on the server. */
-    private async authorized(method: string, path: string, json?: unknown, timeoutMs?: number): Promise<HttpResponse> {
+    private async authorized(call: ApiCall): Promise<HttpResponse> {
         const first: Authorization = await this.sessions.accessToken();
-        const response: HttpResponse = await this.send(first, { method, path, json, timeoutMs });
+        const response: HttpResponse = await this.send(first, call);
         if (response.status !== 401) return response;
         const renewed: Authorization = await this.sessions.refresh(first.token);
-        return this.send(renewed, { method, path, json, timeoutMs });
+        return this.send(renewed, call);
     }
 
-    private send(auth: Authorization, call: { method: string; path: string; json?: unknown; timeoutMs?: number }): Promise<HttpResponse> {
+    private send(auth: Authorization, call: ApiCall): Promise<HttpResponse> {
         return request(`${auth.session.apiUrl}${call.path}`, {
             method: call.method,
             headers: { authorization: `Bearer ${auth.token}` },
             json: call.json,
-            timeoutMs: call.timeoutMs
+            timeoutMs: call.timeoutMs,
+            signal: call.signal
         });
     }
 }

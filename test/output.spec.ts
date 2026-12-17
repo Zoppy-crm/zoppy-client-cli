@@ -58,6 +58,16 @@ describe('redação do --verbose', () => {
         });
     });
 
+    it('R4 confirmationId do desafio do servidor some do --verbose, no corpo e nos detalhes', () => {
+        expect(redactValue({ arguments: { id: 'wf-1' }, confirmationId: 'conf-1' })).toEqual({
+            arguments: { id: 'wf-1' },
+            confirmationId: '[redacted]'
+        });
+        expect(redactValue({ details: { confirmationId: 'conf-2', summary: 'Editar' } })).toEqual({
+            details: { confirmationId: '[redacted]', summary: 'Editar' }
+        });
+    });
+
     it('R3 query string com code ou token é mascarada', () => {
         expect(redactUrl('http://127.0.0.1:9/cb?code=abc&state=s')).toBe('http://127.0.0.1:9/cb?code=%5Bredacted%5D&state=s');
     });

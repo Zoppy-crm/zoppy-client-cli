@@ -8,10 +8,10 @@ import { invokeTool } from './invoke.js';
 /** The tool behind `zoppy tasks get`: it gains `--watch` and `--interval`. */
 export const GET_TASK = 'get_task';
 
-/** Statuses in which the task is still moving on the server; anything else ends the watch. */
-const ACTIVE_STATUSES: ReadonlySet<string> = new Set(['QUEUED', 'RUNNING', 'CREATING']);
+/** Statuses (zoppy-api CopilotTaskStatusEnum, lowercase) in which the task is still moving; anything else ends the watch. */
+const ACTIVE_STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'creating']);
 /** Endings that are a success: the result goes to stdout and the exit is 0. */
-const SUCCESS_STATUSES: ReadonlySet<string> = new Set(['COMPLETED', 'CREATED']);
+const SUCCESS_STATUSES: ReadonlySet<string> = new Set(['completed', 'created']);
 
 /** Consecutive transient failures (network, 5xx, 429) tolerated while watching or polling. */
 const MAX_TRANSIENT_FAILURES = 3;
@@ -23,7 +23,7 @@ export interface TaskView {
     id: string;
     status: string;
     statusLabel?: string;
-    progress?: { step?: number; toolName?: string; text?: string } | null;
+    progress?: { step?: number; toolName?: string | null; text?: string | null } | null;
     failureReason?: string | null;
 }
 
@@ -107,7 +107,7 @@ export async function watchTask(
                 const line: string = progressLine(task);
                 if (line !== lastLine) printProgress(line, ctx.output);
                 lastLine = line;
-                if (!ACTIVE_STATUSES.has(task.status)) return { result, task };
+                if (!ACTIVE_STATUSES.has(task.status.toLowerCase())) return { result, task };
             }
             if (!interruption.stopped) await deps.sleep(intervalSeconds * 1000, interruption);
             if (interruption.stopped) throw stoppedWatching(String(args.taskId ?? ''));
@@ -119,11 +119,15 @@ export async function watchTask(
 
 /** The error for an ending that is not a success (failed, canceled, paused, creation failed); undefined on success. */
 export function taskFailure(task: TaskView): CliError | undefined {
-    if (SUCCESS_STATUSES.has(task.status)) return undefined;
+    const status: string = task.status.toLowerCase();
+    if (SUCCESS_STATUSES.has(status)) return undefined;
     const label: string = task.statusLabel ?? task.status;
-    const reason: string = task.failureReason ? `: ${task.failureReason}` : '';
-    const hint: string = task.status === 'PAUSED' ? ` Retome com: zoppy tasks resume ${task.id}` : '';
-    return new CliError(`A tarefa terminou como ${label}${reason}.${hint}`, ExitCode.Generic, { taskId: task.id, status: task.status });
+    const reason: string = task.failureReason ? `: ${task.failureReason.replace(/\.+$/, '')}` : '';
+    const hint: string = status === 'paused' ? ` Retome com: zoppy tasks resume ${task.id}` : '';
+    return new CliError(`A tarefa parou com status "${label}"${reason}.${hint}`, ExitCode.Generic, {
+        taskId: task.id,
+        status: task.status
+    });
 }
 
 function stoppedWatching(taskId: string): CliError {

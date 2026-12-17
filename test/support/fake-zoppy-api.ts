@@ -474,7 +474,7 @@ function answerWork(
     if (name === 'start_task') {
         const id = `7a5c0000-0000-4000-8000-00000000000${work.tasks.size + 1}`;
         work.tasks.set(id, { brief: String(args.brief ?? ''), reads: 0 });
-        return reply({ task: { id, kind: args.kind, status: 'QUEUED', statusLabel: 'Na fila', progress: null } });
+        return reply({ task: { id, kind: args.kind, status: 'queued', statusLabel: 'na fila', progress: null } });
     }
     if (name === 'get_task' || name === 'pause_task' || name === 'cancel_task') {
         const task = work.tasks.get(String(args.taskId));
@@ -517,23 +517,29 @@ function answerWork(
     });
 }
 
-/** "falhar" in the brief ends FAILED, "lenta" never ends; otherwise QUEUED → two RUNNING steps → COMPLETED. */
+/** "falhar" in the brief ends failed, "lenta" never ends; otherwise queued → two running steps → completed (lowercase, as zoppy-api). */
 function taskView(id: string, task: { brief: string; reads: number }, action: string): Record<string, unknown> {
-    if (action === 'pause_task') return { id, status: 'PAUSED', statusLabel: 'Pausada', progress: null };
-    if (action === 'cancel_task') return { id, status: 'CANCELED', statusLabel: 'Cancelada', progress: null };
+    if (action === 'pause_task') return { id, status: 'paused', statusLabel: 'pausada', progress: null };
+    if (action === 'cancel_task') return { id, status: 'canceled', statusLabel: 'cancelada', progress: null };
     task.reads += 1;
     const running = (step: number): Record<string, unknown> => ({
         id,
-        status: 'RUNNING',
-        statusLabel: 'Em andamento',
+        status: 'running',
+        statusLabel: 'rodando',
         progress: { step, toolName: 'query_metrics', text: TASK_STEPS[step - 1] ?? 'Trabalhando' }
     });
     if (task.brief.includes('lenta')) return running(1);
-    if (task.reads === 1) return { id, status: 'QUEUED', statusLabel: 'Na fila', progress: null };
+    if (task.reads === 1) return { id, status: 'queued', statusLabel: 'na fila', progress: null };
     if (task.reads <= 3) return running(task.reads - 1);
     if (task.brief.includes('falhar'))
-        return { id, status: 'FAILED', statusLabel: 'Falhou', progress: null, failureReason: 'Sem dados de vendas.' };
-    return { id, status: 'COMPLETED', statusLabel: 'Concluída', progress: null, summary: 'Vendas subiram 12% no mês.' };
+        return { id, status: 'failed', statusLabel: 'falhou', progress: null, failureReason: 'Sem dados de vendas.' };
+    return {
+        id,
+        status: 'completed',
+        statusLabel: 'concluída',
+        progress: null,
+        summary: { text: 'Vendas subiram 12% no mês.', aggregates: [], ids: [] }
+    };
 }
 
 function loopbackMatches(registered: string, requested: string): boolean {

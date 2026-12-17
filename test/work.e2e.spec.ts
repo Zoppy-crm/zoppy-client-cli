@@ -41,12 +41,16 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         const run: CliRun = await runCli(['tasks', 'get', id, '--watch', '--interval', '1'], env);
 
         expect(run.code).toBe(0);
-        expect(JSON.parse(run.stdout).data.task).toMatchObject({ id, status: 'COMPLETED', summary: 'Vendas subiram 12% no mês.' });
+        expect(JSON.parse(run.stdout).data.task).toMatchObject({
+            id,
+            status: 'completed',
+            summary: { text: 'Vendas subiram 12% no mês.' }
+        });
         expect(run.stderr.trim().split('\n')).toEqual([
-            'tarefa 7a5c0000: Na fila',
-            'tarefa 7a5c0000: Em andamento · passo 1: Lendo as vendas do mês',
-            'tarefa 7a5c0000: Em andamento · passo 2: Comparando com o mês anterior',
-            'tarefa 7a5c0000: Concluída'
+            'tarefa 7a5c0000: na fila',
+            'tarefa 7a5c0000: rodando · passo 1: Lendo as vendas do mês',
+            'tarefa 7a5c0000: rodando · passo 2: Comparando com o mês anterior',
+            'tarefa 7a5c0000: concluída'
         ]);
         expect(api.calls.filter((call) => call.name === 'get_task')).toHaveLength(4);
     });
@@ -59,18 +63,18 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         const run: CliRun = await runCli(['tasks', 'get', id, '--watch', '--interval', '1', '--quiet'], env);
 
         expect(once.code).toBe(0);
-        expect(JSON.parse(once.stdout).data.task.status).toBe('QUEUED');
+        expect(JSON.parse(once.stdout).data.task.status).toBe('queued');
         expect(run.code).toBe(1);
-        expect(JSON.parse(run.stdout).data.task.status).toBe('FAILED');
+        expect(JSON.parse(run.stdout).data.task.status).toBe('failed');
         expect(run.stderr.trim().split('\n')).toHaveLength(1);
-        expect(lastJsonLine(run.stderr).error.message).toContain('Falhou: Sem dados de vendas.');
+        expect(lastJsonLine(run.stderr).error.message).toContain('A tarefa parou com status "falhou": Sem dados de vendas.');
     });
 
     it('W3 Ctrl+C no --watch: para de acompanhar com exit 130 e diz como pausar ou cancelar; a tarefa continua', async () => {
         await start();
         const id: string = await startTask('tarefa lenta');
 
-        const run: CliRun = await runCliInterrupted(['tasks', 'get', id, '--watch'], env, /Em andamento/);
+        const run: CliRun = await runCliInterrupted(['tasks', 'get', id, '--watch'], env, /rodando/);
 
         expect(run.code).toBe(130);
         const error = lastJsonLine(run.stderr).error;
@@ -146,7 +150,9 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         );
 
         expect(run.code).toBe(0);
-        expect(JSON.parse(run.stdout)).toEqual({ task: { status: 'COMPLETED', summary: 'Vendas subiram 12% no mês.' } });
+        expect(JSON.parse(run.stdout)).toEqual({
+            task: { status: 'completed', summary: { text: 'Vendas subiram 12% no mês.', aggregates: [], ids: [] } }
+        });
         expect(run.stderr).toBe('');
     });
 

@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { parseFields, projectFields } from '../src/output/output.js';
+import { redactHeaders, redactUrl, redactValue } from '../src/output/redact.js';
+
+describe('projectFields (--fields)', () => {
+    it('O1 mantém só os caminhos pedidos, com a forma original; lista aplica o resto do caminho a cada item', () => {
+        const data = {
+            total: 2,
+            items: [
+                { id: 'a', name: 'A', extra: 1 },
+                { id: 'b', name: 'B', extra: 2 }
+            ],
+            meta: { page: 1, size: 10 }
+        };
+
+        expect(projectFields(data, ['total', 'items.id', 'meta.page', 'ausente.x'])).toEqual({
+            total: 2,
+            items: [{ id: 'a' }, { id: 'b' }],
+            meta: { page: 1 }
+        });
+    });
+
+    it('O2 a chave inteira vence o subcaminho, em qualquer ordem', () => {
+        const data = { task: { id: 't', status: 'RUNNING' } };
+
+        expect(projectFields(data, ['task.id', 'task'])).toEqual(data);
+        expect(projectFields(data, ['task', 'task.id'])).toEqual(data);
+    });
+
+    it('O3 parseFields separa por vírgula e ignora vazios', () => {
+        expect(parseFields(' id, ,task.status ,')).toEqual(['id', 'task.status']);
+        expect(parseFields(' , ')).toBeUndefined();
+    });
+});
+
+describe('redação do --verbose', () => {
+    it('R1 Authorization mantém o esquema e esconde a credencial', () => {
+        expect(redactHeaders({ authorization: 'Bearer zoauth_abc', accept: 'application/json' })).toEqual({
+            authorization: 'Bearer [redacted]',
+            accept: 'application/json'
+        });
+        expect(redactHeaders({ Authorization: 'Ticket tkt_abc' })).toEqual({ Authorization: 'Ticket [redacted]' });
+    });
+
+    it('R2 tokens, refresh, ticket, verifier, code e curl somem em qualquer profundidade; Bearer dentro de texto também', () => {
+        const value = {
+            access_token: 'a',
+            refresh_token: 'r',
+            data: { ticket: 't', curl: "curl -H 'Authorization: Ticket t'", note: 'use Bearer xyz', uploadUrl: 'https://api/x' },
+            form: { code: 'c', code_verifier: 'v', grant_type: 'refresh_token' }
+        };
+
+        expect(redactValue(value)).toEqual({
+            access_token: '[redacted]',
+            refresh_token: '[redacted]',
+            data: { ticket: '[redacted]', curl: '[redacted]', note: 'use Bearer [redacted]', uploadUrl: 'https://api/x' },
+            form: { code: '[redacted]', code_verifier: '[redacted]', grant_type: 'refresh_token' }
+        });
+    });
+
+    it('R3 query string com code ou token é mascarada', () => {
+        expect(redactUrl('http://127.0.0.1:9/cb?code=abc&state=s')).toBe('http://127.0.0.1:9/cb?code=%5Bredacted%5D&state=s');
+    });
+});

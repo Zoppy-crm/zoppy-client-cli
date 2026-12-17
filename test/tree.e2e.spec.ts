@@ -1,0 +1,207 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
+
+describe('zoppy: comandos gerados do manifesto, cache e confirmação do servidor (sem TTY)', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let env: NodeJS.ProcessEnv;
+
+    const start = async (options: FakeOptions = {}): Promise<void> => {
+        api = await startFakeZoppyApi(options);
+        env = cliEnv(dir, api);
+        await loginThroughBrowser(env);
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-tree-'));
+    });
+
+    afterEach(async () => {
+        await api?.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('T1 (C2) cliPath vira comando com flags do inputSchema; draft roda direto e --input se junta às flags', async () => {
+        await start();
+
+        const run = await runCli(['segments', 'create', '--input', '-', '--arg', 'limit=5'], env, '{"name":"VIP"}');
+        const typed = await runCli(['resources', 'list', '--resource', 'segments'], env);
+
+        expect(run.code).toBe(0);
+        expect(typed.code).toBe(0);
+        expect(api.calls).toEqual([
+            { name: 'create_segment', args: { name: 'VIP', limit: 5 } },
+            { name: 'list', args: { resource: 'segments' } }
+        ]);
+    });
+
+    it('T2 (C3) irreversível pela árvore: sem --yes sai com 4 antes de chamar a api; com --yes despacha e completa a confirmação do servidor', async () => {
+        await start();
+
+        const refused = await runCli(['brain', 'opportunities', 'accept', '--arg', 'opportunityId=opp-1'], env);
+        const callsAfterRefusal = api.calls.length;
+        const accepted = await runCli(['brain', 'opportunities', 'accept', '--arg', 'opportunityId=opp-1', '--yes'], env);
+
+        expect(refused.code).toBe(4);
+        expect(callsAfterRefusal).toBe(0);
+        expect(accepted.code).toBe(0);
+        expect(api.calls.at(-1)).toEqual({ name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-1' });
+    });
+
+    it('T3 (C4) efeito dinâmico: sem --yes sai com 4 mostrando o resumo do servidor; com --yes repete com o confirmationId sem flag de token', async () => {
+        await start();
+
+        const refused = await runCli(['workflows', 'update', '--id', 'wf-ativo', '--name', 'Novo'], env);
+        const accepted = await runCli(['workflows', 'update', '--id', 'wf-ativo', '--name', 'Novo', '--yes'], env);
+        const inactive = await runCli(['workflows', 'update', '--id', 'wf-rascunho'], env);
+
+        expect(refused.code).toBe(4);
+        const error = JSON.parse(refused.stderr).error;
+        expect(error.message).toContain('Editar o workflow ativo "Boas-vindas"');
+        expect(error.message).toContain('120 clientes');
+        expect(error.message).toContain('--yes');
+        expect(accepted.code).toBe(0);
+        expect(api.calls.slice(1, 3)).toEqual([
+            { name: 'update_workflow', args: { id: 'wf-ativo', name: 'Novo' } },
+            { name: 'update_workflow', args: { id: 'wf-ativo', name: 'Novo' }, confirmationId: 'conf-2' }
+        ]);
+        expect(inactive.code).toBe(0);
+        expect(api.calls.at(-1)).toEqual({ name: 'update_workflow', args: { id: 'wf-rascunho' } });
+    });
+
+    it('T4 alvo mudou entre a confirmação e a execução (revisão divergente): exit 6 e nada é repetido de novo', async () => {
+        await start();
+        api.staleConfirmations();
+
+        const run = await runCli(['workflows', 'update', '--id', 'wf-ativo', '--yes'], env);
+
+        expect(run.code).toBe(6);
+        expect(run.stderr).toContain('Confirmado com --yes: Editar o workflow ativo "Boas-vindas"');
+        expect(JSON.parse(run.stderr.trim().split('\n').pop() as string).error.message).toContain('O alvo mudou');
+        expect(run.stderr).not.toContain('conf-');
+        expect(api.calls).toHaveLength(2);
+    });
+
+    it('T5 confirmationId fica fora do schema e das flags: o usuário nunca lida com ele', async () => {
+        await start();
+
+        const schema = await runCli(['schema', 'update_workflow'], env);
+        const flag = await runCli(['workflows', 'update', '--id', 'wf-1', '--confirmation-id', 'forjado'], env);
+
+        expect(JSON.parse(schema.stdout).inputSchema).toEqual({
+            type: 'object',
+            properties: { id: { type: 'string' }, name: { type: 'string' } },
+            required: ['id']
+        });
+        expect(flag.code).toBe(2);
+    });
+
+    it('T6 (C6) tool publicada no servidor depois do cache vira comando e funciona no call, sem nova versão da CLI', async () => {
+        await start();
+        await runCli(['tools', 'list'], env);
+        api.addTool({
+            name: 'list_referrals',
+            domain: 'indicacoes',
+            cliPath: 'referrals.list',
+            effect: 'read',
+            description: 'Lista indicações.',
+            inputSchema: { type: 'object', properties: { pageSize: { type: 'integer' } } }
+        });
+
+        const viaTree = await runCli(['referrals', 'list', '--page-size', '10'], env);
+        const viaCall = await runCli(['call', 'list_referrals'], env);
+
+        expect(viaTree.code).toBe(0);
+        expect(viaCall.code).toBe(0);
+        expect(api.calls).toEqual([
+            { name: 'list_referrals', args: { pageSize: 10 } },
+            { name: 'list_referrals', args: {} }
+        ]);
+    });
+
+    it('T7 cache: o segundo comando não relê o manifesto; --refresh e tool que sumiu do servidor (404) forçam releitura', async () => {
+        await start();
+
+        await runCli(['segments', 'create'], env);
+        const afterFirst = api.manifestReads();
+        await runCli(['resources', 'list', '--resource', 'x'], env);
+        const afterSecond = api.manifestReads();
+        await runCli(['tools', 'list', '--refresh'], env);
+        const afterRefresh = api.manifestReads();
+        api.removeTool('create_segment');
+        const gone = await runCli(['call', 'create_segment'], env);
+        await runCli(['tools', 'list'], env);
+
+        expect(afterFirst).toBe(1);
+        expect(afterSecond).toBe(1);
+        expect(afterRefresh).toBe(2);
+        expect(gone.code).toBe(5);
+        expect(api.manifestReads()).toBe(3);
+        const cacheFile = join(dir, 'cache', 'manifest.json');
+        expect((await stat(cacheFile)).mode & 0o777).toBe(0o600);
+        expect(await readFile(cacheFile, 'utf8')).not.toContain('zoauth_');
+    });
+
+    it('T8 número inválido em flag tipada sai com 2 sem chamar a api', async () => {
+        await start();
+        api.addTool({
+            name: 'list_referrals',
+            domain: 'indicacoes',
+            cliPath: 'referrals.list',
+            effect: 'read',
+            description: 'Lista indicações.',
+            inputSchema: { type: 'object', properties: { pageSize: { type: 'integer' } } }
+        });
+
+        const run = await runCli(['referrals', 'list', '--page-size', 'dez'], env);
+
+        expect(run.code).toBe(2);
+        expect(api.calls).toEqual([]);
+    });
+
+    it('T9 operador GLOBAL: company list mostra as empresas; company use pede --yes fora de TTY e, confirmado, troca a empresa e o catálogo', async () => {
+        await start({ persona: 'GLOBAL' });
+
+        const before = await runCli(['tools', 'list'], env);
+        const list = await runCli(['company', 'list'], env);
+        const refused = await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000002'], env);
+        const used = await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'], env);
+        const after = await runCli(['segments', 'create', '--arg', 'name=VIP'], env);
+        const whoami = await runCli(['whoami'], env);
+
+        expect(JSON.parse(before.stdout).map((tool: { name: string }) => tool.name)).not.toContain('create_segment');
+        expect(list.code).toBe(0);
+        expect(JSON.parse(list.stdout).data.map((company: { name: string }) => company.name)).toEqual(['Loja Exemplo', 'Outra Loja']);
+        expect(refused.code).toBe(4);
+        expect(used.code).toBe(0);
+        expect(JSON.parse(used.stdout)).toEqual({ activeCompany: { id: 'c0ffee00-0000-4000-8000-000000000002', name: 'Outra Loja' } });
+        expect(after.code).toBe(0);
+        expect(JSON.parse(whoami.stdout).activeCompany.name).toBe('Outra Loja');
+    });
+
+    it('T10 usuário de loja (não GLOBAL): company list sai com 4 explicando que é só para operador', async () => {
+        await start();
+
+        const run = await runCli(['company', 'list'], env);
+
+        expect(run.code).toBe(4);
+        expect(JSON.parse(run.stderr).error.message).toContain('GLOBAL');
+    });
+
+    it('T11 ajuda sem comando não acessa a rede e lista os grupos do catálogo em cache', async () => {
+        await start();
+        await runCli(['tools', 'list'], env);
+        const reads = api.manifestReads();
+
+        const help = await runCli(['--help'], env);
+
+        expect(help.code).toBe(0);
+        expect(help.stdout).toContain('segments');
+        expect(help.stdout).toContain('company');
+        expect(api.manifestReads()).toBe(reads);
+    });
+});

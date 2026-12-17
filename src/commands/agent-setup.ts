@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -21,8 +22,16 @@ interface AgentTarget {
     next: string;
 }
 
-/** JSON configs: `<container>.zoppy = entry`, everything else in the file kept as it was. */
-const jsonTarget = (file: AgentTarget['file'], container: string, entry: (url: string) => unknown, next: string): AgentTarget => ({
+/** How an entry says where the server is: replaced by ours, so an old stdio entry does not end up half http. */
+const TRANSPORT_KEYS: readonly string[] = ['type', 'url', 'serverUrl', 'transport', 'command', 'args'];
+
+/** JSON configs: `<container>.zoppy` gets our transport, the user's other fields in it and the rest of the file kept. */
+const jsonTarget = (
+    file: AgentTarget['file'],
+    container: string,
+    entry: (url: string) => Record<string, unknown>,
+    next: string
+): AgentTarget => ({
     file,
     next,
     apply: (current: string | undefined, url: string, path: string): string => setJsonEntry(current, path, container, entry(url))
@@ -33,7 +42,7 @@ const TARGETS: Record<AgentName, AgentTarget> = {
         () => join(homedir(), '.claude.json'),
         'mcpServers',
         (url: string) => ({ type: 'http', url }),
-        'No Claude Code, rode /mcp e autentique o servidor zoppy no navegador.'
+        'Se o Claude Code estava aberto, feche-o e rode este comando de novo: ao sair, ele regrava o ~/.claude.json e pode desfazer a mudança. Depois, no Claude Code, rode /mcp e autentique o servidor zoppy no navegador.'
     ),
     cursor: jsonTarget(
         () => join(homedir(), '.cursor', 'mcp.json'),
@@ -56,7 +65,7 @@ const TARGETS: Record<AgentName, AgentTarget> = {
     ),
     codex: {
         file: (env: NodeJS.ProcessEnv) => join(env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml'),
-        apply: (current: string | undefined, url: string): string => setTomlServer(current ?? '', url),
+        apply: (current: string | undefined, url: string, path: string): string => setTomlServer(current ?? '', url, path),
         next: 'Rode "codex mcp login zoppy" para autenticar.'
     }
 };
@@ -121,7 +130,7 @@ function checkUrl(url: string): void {
     }
 }
 
-function setJsonEntry(current: string | undefined, file: string, container: string, entry: unknown): string {
+function setJsonEntry(current: string | undefined, file: string, container: string, entry: Record<string, unknown>): string {
     const snippet: string = JSON.stringify({ [container]: { [SERVER_NAME]: entry } }, null, 2);
     let root: unknown = {};
     if (current !== undefined && current.trim() !== '') {
@@ -141,8 +150,13 @@ function setJsonEntry(current: string | undefined, file: string, container: stri
             ExitCode.Generic
         );
     }
-    if (JSON.stringify(servers[SERVER_NAME]) === JSON.stringify(entry)) return current as string;
-    const next: Record<string, unknown> = { ...root, [container]: { ...servers, [SERVER_NAME]: entry } };
+    const existing: unknown = servers[SERVER_NAME];
+    const kept: Record<string, unknown> = isObject(existing)
+        ? Object.fromEntries(Object.entries(existing).filter(([key]: [string, unknown]) => !TRANSPORT_KEYS.includes(key)))
+        : {};
+    const merged: Record<string, unknown> = { ...kept, ...entry };
+    if (JSON.stringify(existing) === JSON.stringify(merged)) return current as string;
+    const next: Record<string, unknown> = { ...root, [container]: { ...servers, [SERVER_NAME]: merged } };
     return `${JSON.stringify(next, null, indentOf(current))}\n`;
 }
 
@@ -152,29 +166,92 @@ function indentOf(text: string | undefined): string | number {
     return match?.[1] ?? 2;
 }
 
-/** `[mcp_servers.zoppy]` and its subtables are replaced as a whole; the rest of the TOML is not parsed nor touched. */
-function setTomlServer(current: string, url: string): string {
-    const block: string = `[mcp_servers.${SERVER_NAME}]\nurl = ${JSON.stringify(url)}\n`;
+/**
+ * Codex TOML, edited by line and never re-serialized: in `[mcp_servers.zoppy]` only `url` is set (and `command`/`args`
+ * of an old stdio entry dropped); its other keys, its subtables, comments and the rest of the file stay as they were.
+ * The server written another way (dotted key, inline table, multi-line string) is refused with the snippet to paste.
+ */
+export function setTomlServer(current: string, url: string, file: string): string {
+    const urlLine: string = `url = ${JSON.stringify(url)}`;
+    const block: string = `[mcp_servers.${SERVER_NAME}]\n${urlLine}\n`;
+    const refuse = (why: string): never => {
+        throw new CliError(`${file}: ${why}; o arquivo não foi alterado. Ajuste à mão para:\n${block}`, ExitCode.Generic);
+    };
     const lines: string[] = current.split('\n');
-    const isOwnHeader = (line: string): boolean => /^\s*\[\s*mcp_servers\.("zoppy"|zoppy)(\.[^\]]+)?\s*\]/.test(line);
-    const start: number = lines.findIndex(isOwnHeader);
-    if (start === -1) {
+    const own: number[] = [];
+    const zoppyKey: RegExp = new RegExp(`^\\s*["']?${SERVER_NAME}["']?\\s*[.=]`);
+    let table: string = '';
+    lines.forEach((line: string, index: number) => {
+        const name: string | undefined = tableName(line);
+        if (name !== undefined) {
+            table = name;
+            if (name === `mcp_servers.${SERVER_NAME}`) own.push(index);
+            return;
+        }
+        if (table === '' && /^\s*mcp_servers\s*[.=]/.test(line) && line.includes(SERVER_NAME))
+            refuse('o servidor zoppy está em chave pontilhada ou tabela inline');
+        if (table === 'mcp_servers' && zoppyKey.test(line)) refuse('o servidor zoppy está em chave pontilhada ou tabela inline');
+    });
+    if (own.length > 1) refuse('há mais de uma seção [mcp_servers.zoppy]');
+    const start: number | undefined = own[0];
+    if (start === undefined) {
         const separator: string = current === '' ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
         return `${current}${separator}${block}`;
     }
     let end: number = start + 1;
-    while (end < lines.length && !(/^\s*\[/.test(lines[end] as string) && !isOwnHeader(lines[end] as string))) end += 1;
-    const existing: string = lines.slice(start, end).join('\n').trim();
-    if (existing === block.trim()) return current;
-    const after: string[] = lines.slice(end);
-    return [...lines.slice(0, start), ...block.split('\n').slice(0, -1), ...(after.length > 0 ? ['', ...after] : [''])].join('\n');
+    while (end < lines.length && tableName(lines[end] as string) === undefined) end += 1;
+    const body: string[] = lines.slice(start + 1, end);
+    if (body.some((line: string) => line.includes('"""') || line.includes("'''")))
+        refuse('a seção [mcp_servers.zoppy] tem string de várias linhas');
+    const kept: string[] = [];
+    let wroteUrl = false;
+    for (let index = 0; index < body.length; index += 1) {
+        const line: string = body[index] as string;
+        const key: string | undefined = line.match(/^\s*["']?([A-Za-z0-9_-]+)["']?\s*=/)?.[1];
+        if (key === 'url') {
+            if (!wroteUrl) kept.push(urlLine);
+            wroteUrl = true;
+        } else if (key === 'command' || key === 'args') {
+            // A multi-line array goes with its key.
+            let depth: number = bracketDepth(line.slice(line.indexOf('=') + 1));
+            while (depth > 0 && index + 1 < body.length) depth += bracketDepth(body[++index] as string);
+        } else {
+            kept.push(line);
+        }
+    }
+    if (!wroteUrl) kept.unshift(urlLine);
+    return [...lines.slice(0, start + 1), ...kept, ...lines.slice(end)].join('\n');
 }
 
-async function backUp(file: string, now: Date): Promise<string> {
+/** `[a . "b"]` -> `a.b`, `[[x]]` -> `[[x]]`; undefined for a line that is not a table header. */
+function tableName(line: string): string | undefined {
+    const array: RegExpMatchArray | null = line.match(/^\s*\[\[\s*([^[\]]+?)\s*\]\]\s*(#.*)?$/);
+    if (array) return `[[${array[1]}]]`;
+    const match: RegExpMatchArray | null = line.match(/^\s*\[\s*([^[\]]+?)\s*\]\s*(#.*)?$/);
+    return match?.[1]
+        ?.split('.')
+        .map((part: string) => part.trim().replace(/^["']|["']$/g, ''))
+        .join('.');
+}
+
+/** Open minus closed brackets outside strings and comments (good enough for an `args = [...]` value). */
+function bracketDepth(text: string): number {
+    const code: string = text.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '').replace(/#.*/, '');
+    return (code.match(/\[/g)?.length ?? 0) - (code.match(/]/g)?.length ?? 0);
+}
+
+/** `<arquivo>.zoppy-backup-<data>`, with `-2`, `-3`... when a copy from the same second exists: never overwritten. */
+export async function backUp(file: string, now: Date): Promise<string> {
     const stamp: string = now.toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
-    const backup: string = `${file}.zoppy-backup-${stamp}`;
-    await copyFile(file, backup);
-    return backup;
+    for (let attempt = 1; ; attempt += 1) {
+        const backup: string = `${file}.zoppy-backup-${stamp}${attempt > 1 ? `-${attempt}` : ''}`;
+        try {
+            await copyFile(file, backup, constants.COPYFILE_EXCL);
+            return backup;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+    }
 }
 
 /**

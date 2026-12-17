@@ -51,8 +51,12 @@ const LOCK_WAIT_MS = 15_000;
 
 /** The file exists but does not open here: other machine, changed hostname, key gone from the keychain, or corrupted. login overwrites it, logout removes it. */
 export class UnreadableStoreError extends CliError {
-    public constructor(filePath: string, reason = 'arquivo de outra máquina, hostname alterado ou corrompido') {
-        super(`Não foi possível abrir ${filePath} (${reason}). Rode "zoppy login" para entrar de novo.`, ExitCode.Unauthenticated);
+    public constructor(
+        filePath: string,
+        reason = 'arquivo de outra máquina, hostname alterado ou corrompido',
+        advice = 'Rode "zoppy login" para entrar de novo.'
+    ) {
+        super(`Não foi possível abrir ${filePath} (${reason}). ${advice}`, ExitCode.Unauthenticated);
         this.name = 'UnreadableStoreError';
     }
 }
@@ -220,14 +224,24 @@ export class SessionStore {
         }
     }
 
-    /** The file says its key is in the keychain: without that key (item removed, keychain unreachable) it does not open. */
+    /**
+     * The file says its key is in the keychain. Item gone (another machine, removed by hand): only a new login helps.
+     * Keychain unreachable (ssh or cron without D-Bus, locked and dismissed): the session is still there, so say how
+     * to get to it or to keep a separate one here.
+     */
     private async keychainSecret(): Promise<string> {
-        const reason = 'a chave da sessão fica no keychain do sistema e não foi encontrada';
-        const secret: string | undefined = await this.readVault().catch((error: unknown) => {
-            if (error instanceof VaultUnavailableError) return undefined;
-            throw error;
-        });
-        if (!secret) throw new UnreadableStoreError(this.filePath, reason);
+        let secret: string | undefined;
+        try {
+            secret = await this.readVault();
+        } catch (error) {
+            if (!(error instanceof VaultUnavailableError)) throw error;
+            throw new UnreadableStoreError(
+                this.filePath,
+                `a chave da sessão fica no keychain do sistema, que não respondeu; ${error.message}`,
+                'Desbloqueie o keychain e tente de novo; numa sessão sem keychain (ssh, cron, contêiner), use ZOPPY_NO_KEYCHAIN=1 e rode "zoppy login".'
+            );
+        }
+        if (!secret) throw new UnreadableStoreError(this.filePath, 'a chave da sessão fica no keychain do sistema e não foi encontrada');
         return secret;
     }
 

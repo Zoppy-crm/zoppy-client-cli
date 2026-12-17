@@ -1,6 +1,6 @@
 name: Release
 
-# Publication of @zoppy/cli on npm, by hand only (Actions > Release > Run workflow). Only prerelease versions
+# Publication of @zoppy/cli on npm, by hand only (Actions > Release > Run workflow), from master or milestone/*. Only prerelease versions
 # (x.y.z-beta.N) on a prerelease dist-tag: `latest` comes at the milestone close. Needs the NPM_TOKEN secret
 # (automation token of the @zoppy scope); provenance is signed through the GitHub OIDC token.
 on:
@@ -29,6 +29,12 @@ jobs:
                   node-version: 22
                   cache: npm
                   registry-url: https://registry.npmjs.org
+            - name: Só de master ou de milestone/*
+              run: |
+                  case "$GITHUB_REF" in
+                      refs/heads/master|refs/heads/milestone/*) ;;
+                      *) echo "::error::release só de master ou milestone/* (veio de $GITHUB_REF)"; exit 1;;
+                  esac
             - name: Só pré-release em dist-tag de pré-release
               env:
                   DIST_TAG: ${{ inputs.dist-tag }}

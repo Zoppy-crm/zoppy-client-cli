@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
@@ -37,9 +38,10 @@ export async function skillsInstallCommand(ctx: CommandContext, options: { targe
     const listTool: ToolManifestItem = await ctx.manifest.find(LIST_RECIPES);
     const loadTool: ToolManifestItem = await ctx.manifest.find(LOAD_RECIPE);
     const recipes: RecipeSummary[] = recipesOf(await invokeTool(ctx, listTool, {}, false));
+    const names: string[] = skillNames(recipes.map((recipe: RecipeSummary) => recipe.key));
     const installed: InstalledSkill[] = [];
-    for (const recipe of recipes) {
-        const name: string = skillName(recipe.key);
+    for (const [index, recipe] of recipes.entries()) {
+        const name: string = names[index] as string;
         printProgress(`Baixando o roteiro ${recipe.name}...`, ctx.output);
         const content: string = contentOf(await invokeTool(ctx, loadTool, { recipe: recipe.key }, false), recipe.key);
         const path: string = join(target, name, 'SKILL.md');
@@ -72,6 +74,22 @@ export function skillName(key: string): string {
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '');
     return `${PREFIX}${slug || 'roteiro'}`.slice(0, MAX_NAME).replace(/-+$/, '');
+}
+
+/**
+ * One directory per recipe: keys that sanitize to the same name (`natal-acao` and `Natal Ação`) get a suffix from
+ * their own key, stable across runs, instead of overwriting each other.
+ */
+export function skillNames(keys: string[]): string[] {
+    const plain: string[] = keys.map(skillName);
+    return plain.map((name: string, index: number) => {
+        if (plain.indexOf(name) === plain.lastIndexOf(name)) return name;
+        const hash: string = createHash('sha256')
+            .update(keys[index] as string)
+            .digest('hex')
+            .slice(0, 6);
+        return `${name.slice(0, MAX_NAME - hash.length - 1).replace(/-+$/, '')}-${hash}`;
+    });
 }
 
 export function skillMarkdown(name: string, recipe: RecipeSummary, content: string): string {

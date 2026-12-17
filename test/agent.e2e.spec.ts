@@ -46,12 +46,27 @@ describe('zoppy agent setup e skills install', () => {
         expect(await backups(dir)).toHaveLength(1);
     });
 
-    it('A2 codex: troca só a seção [mcp_servers.zoppy] do TOML; vscode e claude-desktop vão para os arquivos do usuário', async () => {
+    it('A2 codex: na seção [mcp_servers.zoppy] só a url muda (stdio antigo sai), comentários e o resto ficam; vscode e claude-desktop vão para os arquivos do usuário', async () => {
         const codex: string = join(dir, '.codex', 'config.toml');
         await mkdir(join(dir, '.codex'));
         await writeFile(
             codex,
-            'model = "o4"\n\n[mcp_servers.zoppy]\nurl = "https://antigo"\n\n[mcp_servers.zoppy.env]\nA = "1"\n\n[profiles.x]\nmodel = "y"\n'
+            [
+                'model = "o4"',
+                '',
+                '[mcp_servers.zoppy]',
+                'command = "npx"',
+                'args = [',
+                '  "-y", # comentário com ]',
+                '  "mcp-remote",',
+                ']',
+                'startup_timeout_sec = 30',
+                '',
+                '# perfil de testes',
+                '[profiles.x]',
+                'model = "y"',
+                ''
+            ].join('\n')
         );
 
         const run: CliRun = await runCli(['agent', 'setup', 'codex', '--json'], env);
@@ -61,7 +76,7 @@ describe('zoppy agent setup e skills install', () => {
 
         expect(run.code).toBe(0);
         expect(await readFile(codex, 'utf8')).toBe(
-            `model = "o4"\n\n[mcp_servers.zoppy]\nurl = "${PROD_MCP}"\n\n[profiles.x]\nmodel = "y"\n`
+            `model = "o4"\n\n[mcp_servers.zoppy]\nurl = "${PROD_MCP}"\nstartup_timeout_sec = 30\n\n# perfil de testes\n[profiles.x]\nmodel = "y"\n`
         );
         expect(JSON.parse(again.stdout).changed).toBe(false);
         expect(JSON.parse(await readFile(join(dir, '.config', 'Code', 'User', 'mcp.json'), 'utf8'))).toEqual({
@@ -91,6 +106,37 @@ describe('zoppy agent setup e skills install', () => {
         expect(unknown.code).toBe(2);
         expect(help.code).toBe(0);
         expect(help.stdout).toContain('setup');
+    });
+
+    it('A4 entrada zoppy existente: transporte trocado, campos do usuário mantidos; TOML com o servidor em tabela inline é recusado', async () => {
+        const config: string = join(dir, '.claude.json');
+        await writeFile(
+            config,
+            JSON.stringify({
+                mcpServers: { zoppy: { type: 'stdio', command: 'antigo', args: ['x'], headers: { 'X-Loja': '1' }, disabled: false } }
+            })
+        );
+        const codex: string = join(dir, '.codex', 'config.toml');
+        await mkdir(join(dir, '.codex'));
+        const inline = '[mcp_servers]\nzoppy = { url = "https://antigo" }\n';
+        await writeFile(codex, inline);
+
+        const run: CliRun = await runCli(['agent', 'setup', 'claude-code', '--json'], env);
+        const again: CliRun = await runCli(['agent', 'setup', 'claude-code', '--json'], env);
+        const refused: CliRun = await runCli(['agent', 'setup', 'codex', '--json'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(await readFile(config, 'utf8')).mcpServers.zoppy).toEqual({
+            headers: { 'X-Loja': '1' },
+            disabled: false,
+            type: 'http',
+            url: PROD_MCP
+        });
+        expect(JSON.parse(again.stdout).changed).toBe(false);
+        expect(JSON.parse(run.stdout).next).toContain('~/.claude.json');
+        expect(refused.code).toBe(1);
+        expect(JSON.parse(refused.stderr.trim()).error.message).toContain(`[mcp_servers.zoppy]\nurl = "${PROD_MCP}"`);
+        expect(await readFile(codex, 'utf8')).toBe(inline);
     });
 
     it('S1 (C7) skills install: um SKILL.md por roteiro (list_recipes + load_recipe), chave saneada, repetir não reescreve', async () => {

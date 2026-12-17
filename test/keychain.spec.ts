@@ -45,7 +45,7 @@ describe('keychain do sistema', () => {
         await expect(new SecretServiceVault('/cfg', run).get()).rejects.toBeInstanceOf(VaultUnavailableError);
     });
 
-    it('KC3 macOS: security com -U (atualiza sem duplicar); 44 é item ausente; outro erro é indisponível', async () => {
+    it('KC3 macOS: a chave vai pelo stdin do security -i (nunca no ps), com -U; 44 é item ausente; outro erro é indisponível', async () => {
         const { run, calls } = fakeRunner([
             ok(),
             { code: 44, stdout: '', stderr: 'could not be found' },
@@ -55,10 +55,17 @@ describe('keychain do sistema', () => {
 
         await vault.set('abc123');
 
-        expect(calls[0]?.args.slice(0, 2)).toEqual(['add-generic-password', '-U']);
-        expect(calls[0]?.args).toEqual(expect.arrayContaining(['-s', 'zoppy-cli', '-a', '/Users/ana/.config/zoppy']));
+        expect(calls[0]?.args).toEqual(['-i']);
+        expect(calls[0]?.input).toBe('add-generic-password -U -s "zoppy-cli" -a "/Users/ana/.config/zoppy" -l "Zoppy CLI" -w "abc123"\n');
         expect(await vault.get()).toBeUndefined();
         await expect(vault.get()).rejects.toBeInstanceOf(VaultUnavailableError);
+    });
+
+    it('KC5 macOS: comando do security -i que falha (erro no stderr, mesmo com exit 0) é indisponível; aspas no caminho escapadas', async () => {
+        const { run, calls } = fakeRunner([{ code: 0, stdout: '', stderr: 'add-generic-password: User interaction is not allowed.' }]);
+
+        await expect(new MacKeychain('/Users/a"b\\c', run).set('abc123')).rejects.toBeInstanceOf(VaultUnavailableError);
+        expect(calls[0]?.input).toContain('-a "/Users/a\\"b\\\\c"');
     });
 
     it('KC4 escolha: macOS e Linux têm keychain; outro sistema ou ZOPPY_NO_KEYCHAIN=1 ficam só com o arquivo', () => {

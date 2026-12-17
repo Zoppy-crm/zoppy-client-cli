@@ -157,6 +157,21 @@ describe('SessionStore', () => {
         expect(await new SessionStore(dir, 'outra-maquina', vault).read()).toEqual({ sessions: { prod: session } });
     });
 
+    it('K5 keychain que não responde (ssh sem D-Bus) não é tratado como chave ausente: a mensagem cita ZOPPY_NO_KEYCHAIN', async () => {
+        const vault = new FakeVault();
+        await new SessionStore(dir, 'maquina-a', vault).write({ sessions: { prod: session } });
+        vault.down = true;
+
+        const unreachable: unknown = await new SessionStore(dir, 'maquina-a', vault).read().catch((e: unknown) => e);
+        const missing: unknown = await new SessionStore(dir, 'maquina-a', new FakeVault()).read().catch((e: unknown) => e);
+
+        expect((unreachable as CliError).exitCode).toBe(3);
+        expect((unreachable as CliError).message).toContain('não respondeu; keychain indisponível: sem D-Bus');
+        expect((unreachable as CliError).message).toContain('ZOPPY_NO_KEYCHAIN=1');
+        expect((missing as CliError).message).toContain('não foi encontrada');
+        expect((missing as CliError).message).not.toContain('ZOPPY_NO_KEYCHAIN');
+    });
+
     it('K4 remove apaga o arquivo e a chave do keychain', async () => {
         const vault = new FakeVault();
         const store = new SessionStore(dir, 'maquina-a', vault);

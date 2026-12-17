@@ -36,7 +36,7 @@ zoppy agent setup codex --json
 zoppy agent setup cursor --config ./.cursor/mcp.json   # config do projeto, em vez da do usuário
 ```
 
-Só a entrada `zoppy` muda; o resto do arquivo fica como estava. Rodar de novo com tudo igual não grava nada; quando há mudança, o arquivo anterior é copiado antes para `<arquivo>.zoppy-backup-<data>`. Um arquivo com comentários (JSONC) não é reescrito: o comando sai com `1` e mostra o trecho para colar à mão. `--url` troca o endereço do MCP (o padrão segue o ambiente, inclusive `ZOPPY_MCP_URL`).
+Só a entrada `zoppy` muda, e nela só o transporte (`url`, `type`, `command`, `args`): cabeçalhos e outros campos seus ficam. O resto do arquivo também fica como estava, inclusive os comentários do TOML do Codex. Rodar de novo com tudo igual não grava nada; quando há mudança, o arquivo anterior é copiado antes para `<arquivo>.zoppy-backup-<data>`. Um arquivo com comentários (JSONC), ou um TOML com o servidor em chave pontilhada ou tabela inline, não é reescrito: o comando sai com `1` e mostra o trecho para colar à mão. No Claude Code, feche o app antes: ao sair, ele regrava o `~/.claude.json`. `--url` troca o endereço do MCP (o padrão segue o ambiente, inclusive `ZOPPY_MCP_URL`).
 
 ### Skills
 
@@ -47,7 +47,7 @@ zoppy skills install
 zoppy skills install --target ~/.claude/skills --json
 ```
 
-Rodar de novo atualiza só o que mudou; skills que não começam com `zoppy-` não são tocadas.
+Rodar de novo atualiza só o que mudou; skills que não começam com `zoppy-` não são tocadas. Dois roteiros cujas chaves viram o mesmo nome ganham um sufixo curto, estável, tirado da chave.
 
 ## Uso
 

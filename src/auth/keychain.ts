@@ -67,7 +67,7 @@ export function defaultVault(
     return null;
 }
 
-/** macOS: `security` generic password. The key goes as an argument; on its own it opens nothing (the 0600 file holds the data). */
+/** macOS: `security` generic password. The key never goes as an argument; on its own it opens nothing (the 0600 file holds the data). */
 export class MacKeychain implements KeyVault {
     public readonly name = 'Keychain do macOS';
 
@@ -83,20 +83,18 @@ export class MacKeychain implements KeyVault {
         throw new VaultUnavailableError(describe(result));
     }
 
+    /**
+     * Through `security -i`, which reads the command from stdin: as an argument (`-w <chave>`) the key would show in
+     * `ps` to every user of the machine while the command runs.
+     */
     public async set(secret: string): Promise<void> {
-        const result: CommandResult = await this.run('security', [
-            'add-generic-password',
-            '-U',
-            '-s',
-            SERVICE,
-            '-a',
-            this.account,
-            '-l',
-            LABEL,
-            '-w',
-            secret
-        ]);
-        if (result.code !== 0) throw new VaultUnavailableError(describe(result));
+        const words: string[] = ['-U', '-s', SERVICE, '-a', this.account, '-l', LABEL, '-w', secret].map((word: string) =>
+            word.startsWith('-') ? word : quoteForSecurity(word)
+        );
+        const line: string = ['add-generic-password', ...words].join(' ');
+        const result: CommandResult = await this.run('security', ['-i'], `${line}\n`);
+        // Interactive mode may exit 0 after a failed command: the error is on stderr.
+        if (result.code !== 0 || result.stderr.trim() !== '') throw new VaultUnavailableError(describe(result));
     }
 
     public async remove(): Promise<void> {
@@ -135,6 +133,11 @@ export class SecretServiceVault implements KeyVault {
     private attributes(): string[] {
         return ['service', SERVICE, 'account', this.account];
     }
+}
+
+/** A word for `security -i`'s line parser: double quotes, with `\\` and `"` escaped. */
+function quoteForSecurity(word: string): string {
+    return `"${word.replace(/[\\"]/g, '\\$&')}"`;
 }
 
 function describe(result: CommandResult): string {

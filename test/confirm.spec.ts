@@ -3,11 +3,11 @@ import { ToolManifestItem } from '../src/api/mcp-client.js';
 import { confirmEffect, ConfirmIo } from '../src/commands/confirm.js';
 import { CliError } from '../src/output/exit-codes.js';
 
-const tool = (effect: ToolManifestItem['effect']): ToolManifestItem => ({
+const tool = (effect: string): ToolManifestItem => ({
     name: 'accept_opportunity',
     domain: 'cerebro',
     cliPath: 'brain.opportunities.accept',
-    effect,
+    effect: effect as ToolManifestItem['effect'],
     description: 'Aceita uma oportunidade.',
     inputSchema: {}
 });
@@ -31,9 +31,12 @@ describe('confirmEffect', () => {
         expect(terminal.asked).toBe(0);
     });
 
-    it.each(['live', 'irreversible'] as const)('E21 %s fora de TTY sem --yes sai com 4', async (effect) => {
-        expect(await exitCodeOf(confirmEffect(tool(effect), false, io(false)))).toBe(4);
-    });
+    it.each(['live', 'irreversible', 'destructive'])(
+        'E21 %s fora de TTY sem --yes sai com 4 (efeito desconhecido também pede)',
+        async (effect) => {
+            expect(await exitCodeOf(confirmEffect(tool(effect), false, io(false)))).toBe(4);
+        }
+    );
 
     it.each(['y', 'sim', 'S'])('E22 irreversible em TTY confirma com "%s"', async (answer: string) => {
         expect(await exitCodeOf(confirmEffect(tool('irreversible'), false, io(true, answer)))).toBeUndefined();

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -132,6 +132,15 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(run.stdout).toBe('');
     });
 
+    it('E8b call de tool fora do manifesto sai com 5 sem chamar a api', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['call', 'tool_inexistente', '--yes'], env);
+
+        expect(run.code).toBe(5);
+        expect(api.calls).toEqual([]);
+    });
+
     it('E9 problems do servidor chegam ao stderr', async () => {
         await loginThroughBrowser(env);
 
@@ -195,7 +204,28 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         const badArg = await runCli(['call', 'list', '--arg', 'semigual'], env);
         const badJson = await runCli(['call', 'list', '--input', '-'], env, '{nao json');
         const unknownEnv = await runCli(['--env', 'marte', 'whoami'], env);
+        const internalEnv = await runCli(['--env', 'staging', 'whoami'], env);
 
-        expect([badArg.code, badJson.code, unknownEnv.code]).toEqual([2, 2, 2]);
+        expect([badArg.code, badJson.code, unknownEnv.code, internalEnv.code]).toEqual([2, 2, 2, 2]);
+    });
+
+    it('E25 credenciais ilegíveis (hostname mudou): logout apaga o arquivo e login sobrescreve avisando em stderr', async () => {
+        const file = join(dir, 'credentials.enc');
+        await writeFile(file, '{"v":1,"salt":"AA==","iv":"AA==","tag":"AA==","data":"AA=="}');
+
+        const stuck = await runCli(['whoami'], env);
+        const logout = await runCli(['logout'], env);
+        const fileAfterLogout = await stat(file).catch(() => undefined);
+        await writeFile(file, 'lixo');
+        const login = await loginThroughBrowser(env);
+        const whoami = await runCli(['whoami'], env);
+
+        expect(stuck.code).toBe(3);
+        expect(logout.code).toBe(0);
+        expect(JSON.parse(logout.stdout)).toEqual({ loggedOut: true, revoked: false, storeRemoved: true });
+        expect(fileAfterLogout).toBeUndefined();
+        expect(login.code).toBe(0);
+        expect(login.stderr).toContain('foi substituído');
+        expect(whoami.code).toBe(0);
     });
 });

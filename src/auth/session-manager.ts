@@ -1,4 +1,4 @@
-import { CUSTOM_ENV } from '../config/environments.js';
+import { ENVIRONMENTS } from '../config/environments.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { refreshTokens, TokenResponse } from './oauth-client.js';
 import { Session, SessionStore, StoreData } from './session-store.js';
@@ -56,7 +56,8 @@ export class SessionManager {
         const env: string | undefined = this.requestedEnv ?? data.activeEnv;
         const session: Session | undefined = env ? data.sessions[env] : undefined;
         if (!session) {
-            const hint: string = this.requestedEnv && this.requestedEnv !== CUSTOM_ENV ? ` --env ${this.requestedEnv}` : '';
+            const hint: string =
+                this.requestedEnv && (ENVIRONMENTS as readonly string[]).includes(this.requestedEnv) ? ` --env ${this.requestedEnv}` : '';
             throw new CliError(`Você não está autenticado${env ? ` em ${env}` : ''}. Rode "zoppy login${hint}".`, ExitCode.Unauthenticated);
         }
         return session;

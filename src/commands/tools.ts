@@ -50,11 +50,8 @@ export async function callCommand(
     options: { input?: string; arg: string[]; yes?: boolean }
 ): Promise<void> {
     const args: Record<string, unknown> = await buildArguments(options.input, options.arg);
-    const tools: ToolManifestItem[] = await ctx.mcp.listTools();
-    await confirmEffect(
-        tools.find((tool: ToolManifestItem) => tool.name === name),
-        options.yes === true
-    );
+    const tool: ToolManifestItem = findTool(await ctx.mcp.listTools(), name);
+    await confirmEffect(tool, options.yes === true);
     const result: ToolCallResult = await ctx.mcp.callTool(name, args);
     printData(result, ctx.output, () => renderValue(result.data));
 }

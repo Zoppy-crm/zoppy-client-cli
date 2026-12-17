@@ -20,3 +20,41 @@ jobs:
             - run: npm ci
             - run: npm run build
             - run: npm test
+
+    # C7 of #16476: the published tarball installs and runs on Linux and macOS, and the session key reaches the real
+    # OS keychain (macOS `security`, Linux Secret Service through gnome-keyring on a private D-Bus session).
+    pack:
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+            - run: npm ci
+            - name: npm pack e instalação global do tarball
+              run: |
+                  npm pack --pack-destination "$RUNNER_TEMP"
+                  npm install -g --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP"/zoppy-cli-*.tgz
+                  echo "$RUNNER_TEMP/prefix/bin" >> "$GITHUB_PATH"
+            - name: zoppy instalado responde e configura um agente
+              env:
+                  HOME: ${{ runner.temp }}/home
+              run: |
+                  mkdir -p "$HOME"
+                  zoppy --version
+                  zoppy agent setup cursor --json
+                  grep -q 'https://mcp.zoppy.com.br/mcp' "$HOME/.cursor/mcp.json"
+            - name: keychain do macOS
+              if: runner.os == 'macOS'
+              run: node scripts/keychain-smoke.mjs
+            - name: Secret Service no Linux
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y -qq libsecret-tools gnome-keyring dbus-x11 >/dev/null
+                  dbus-run-session -- bash -c 'printf smoke | gnome-keyring-daemon --unlock --components=secrets >/dev/null && node scripts/keychain-smoke.mjs'

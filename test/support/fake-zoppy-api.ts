@@ -103,7 +103,15 @@ const WORK_TOOLS: FakeTool[] = [
     fakeTool('generate_campaign', 'campanhas', 'campaigns.generate', 'draft', { goal: { type: 'string' } }),
     fakeTool('poll', 'jobs', 'jobs.poll', 'read', { job: { type: 'string' }, requestId: { type: 'string' } }, ['job', 'requestId']),
     fakeTool('request_upload_url', 'imports', 'imports.upload-url', 'draft', {}),
-    fakeTool('get_import_mapping', 'imports', 'imports.mapping.get', 'read', { draftId: { type: 'string' } }, ['draftId'])
+    fakeTool('get_import_mapping', 'imports', 'imports.mapping.get', 'read', { draftId: { type: 'string' } }, ['draftId']),
+    fakeTool('list_recipes', 'roteiros', 'recipes.list', 'read', {}),
+    fakeTool('load_recipe', 'roteiros', 'recipes.load', 'read', { recipe: { type: 'string' } }, ['recipe'])
+];
+
+/** Active recipes as zoppy-api lists them; the second key is hostile on purpose (path traversal). */
+export const RECIPES = [
+    { key: 'black-friday', name: 'Black Friday', whenToUse: 'Planejar ações de Black Friday.', content: '1. Olhe o ano passado.' },
+    { key: '../Natal Ação', name: 'Natal', whenToUse: 'Planejar ações de "Natal".', content: '1. Defina o prazo de entrega.' }
 ];
 
 const TOOLS: FakeTool[] = [
@@ -506,6 +514,14 @@ function answerWork(
         work.polls += 1;
         if (work.polls < 3) return reply({ status: 'PROCESSING', requestId: args.requestId }, { poll: { tool: 'poll', arguments: args } });
         return reply({ status: 'COMPLETED', result: { campaignId: 'camp-1', name: 'Volta às aulas' } });
+    }
+    if (name === 'list_recipes')
+        return reply({ recipes: RECIPES.map(({ key, name: title, whenToUse }) => ({ key, name: title, whenToUse })) });
+    if (name === 'load_recipe') {
+        const recipe = RECIPES.find((item) => item.key === args.recipe);
+        if (!recipe)
+            return send(422, { title: 'Erro', message: 'Roteiro não encontrado.', errorType: 'RECIPE_NOT_FOUND', statusCode: 422 });
+        return reply({ recipe: { key: recipe.key, name: recipe.name, content: recipe.content } });
     }
     if (name === 'request_upload_url') {
         const ticket = `tkt_${randomBytes(12).toString('hex')}`;

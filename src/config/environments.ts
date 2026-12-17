@@ -38,6 +38,17 @@ export function resolveEnvironment(requested: string | undefined, env: NodeJS.Pr
     return { name, resourceMetadataUrl: `${MCP_HOSTS[name]}/.well-known/oauth-protected-resource/mcp` };
 }
 
+/**
+ * The remote MCP endpoint an agent connects to (`zoppy agent setup`): ZOPPY_MCP_URL as given, the resource of a local
+ * api (ZOPPY_API_URL + ZOPPY_MCP_RESOURCE), or the public host of the environment.
+ */
+export function mcpServerUrl(requested: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+    const target: EnvironmentTarget = resolveEnvironment(requested, env);
+    if (target.resource) return target.resource;
+    if (env.ZOPPY_MCP_URL) return env.ZOPPY_MCP_URL;
+    return `${MCP_HOSTS[target.name as (typeof ENVIRONMENTS)[number]]}/mcp`;
+}
+
 /** Session the command reads: the one the environment variables or --env name, else the active one (undefined). */
 export function requestedSessionName(requested: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
     if ((env.ZOPPY_API_URL && env.ZOPPY_MCP_RESOURCE) || env.ZOPPY_MCP_URL) return resolveEnvironment(requested, env).name;

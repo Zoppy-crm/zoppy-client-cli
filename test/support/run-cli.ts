@@ -17,7 +17,9 @@ export function cliEnv(configDir: string, api: { url: string; resource: string }
         ZOPPY_CACHE_DIR: `${configDir}/cache`,
         ZOPPY_API_URL: api.url,
         ZOPPY_MCP_RESOURCE: api.resource,
-        ZOPPY_NO_BROWSER: '1'
+        ZOPPY_NO_BROWSER: '1',
+        // Never the developer's real keychain: the keychain path has its own specs with a fake.
+        ZOPPY_NO_KEYCHAIN: '1'
     };
 }
 

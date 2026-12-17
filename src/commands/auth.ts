@@ -13,10 +13,11 @@ export async function loginCommand(ctx: CommandContext, envName: string | undefi
             env: session.env,
             apiUrl: session.apiUrl,
             scopes: session.scope.split(' '),
-            accessExpiresAt: new Date(session.accessExpiresAt).toISOString()
+            accessExpiresAt: new Date(session.accessExpiresAt).toISOString(),
+            storage: ctx.store.storage
         },
         ctx.output,
-        () => `Conectado em ${session.env} (${session.apiUrl}).`
+        () => `Conectado em ${session.env} (${session.apiUrl}). Sessão guardada em: ${ctx.store.storage}.`
     );
 }
 
@@ -43,7 +44,9 @@ async function logoutSession(ctx: CommandContext): Promise<void> {
         if (!session || !env) return undefined;
         delete data.sessions[env];
         if (data.activeEnv === env) data.activeEnv = Object.keys(data.sessions)[0];
-        await ctx.store.write(data);
+        // The last session out takes the file and its keychain key with it.
+        if (Object.keys(data.sessions).length === 0) await ctx.store.remove();
+        else await ctx.store.write(data);
         return session;
     });
     if (!removed) {

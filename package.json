@@ -1,7 +1,6 @@
 {
     "name": "@zoppy/cli",
-    "private": true,
-    "version": "0.1.0",
+    "version": "0.1.0-beta.0",
     "description": "CLI oficial da Zoppy: opere sua conta pelo terminal com o mesmo catálogo de tools do Copiloto e do MCP.",
     "license": "MIT",
     "type": "module",
@@ -11,6 +10,11 @@
     "files": [
         "dist"
     ],
+    "publishConfig": {
+        "access": "public",
+        "tag": "beta",
+        "provenance": true
+    },
     "engines": {
         "node": ">=22.12.0"
     },

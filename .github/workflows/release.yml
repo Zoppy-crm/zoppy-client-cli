@@ -1,0 +1,47 @@
+name: Release
+
+# Publication of @zoppy/cli on npm, by hand only (Actions > Release > Run workflow). Only prerelease versions
+# (x.y.z-beta.N) on a prerelease dist-tag: `latest` comes at the milestone close. Needs the NPM_TOKEN secret
+# (automation token of the @zoppy scope); provenance is signed through the GitHub OIDC token.
+on:
+    workflow_dispatch:
+        inputs:
+            dist-tag:
+                description: 'dist-tag do npm (beta, next...; latest fica para o fechamento da milestone)'
+                required: true
+                default: beta
+
+permissions:
+    contents: read
+    id-token: write
+
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+jobs:
+    publish:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+                  registry-url: https://registry.npmjs.org
+            - name: Só pré-release em dist-tag de pré-release
+              env:
+                  DIST_TAG: ${{ inputs.dist-tag }}
+              run: |
+                  version="$(node -p "require('./package.json').version")"
+                  if [ "$DIST_TAG" = "latest" ]; then echo "::error::latest só no fechamento da milestone"; exit 1; fi
+                  case "$DIST_TAG" in *[!a-z0-9.-]*|'') echo "::error::dist-tag inválida: $DIST_TAG"; exit 1;; esac
+                  case "$version" in *-*) ;; *) echo "::error::$version não é pré-release (use x.y.z-beta.N)"; exit 1;; esac
+                  if npm view "@zoppy/cli@$version" version >/dev/null 2>&1; then echo "::error::@zoppy/cli@$version já existe"; exit 1; fi
+            - run: npm ci
+            - run: npm run typecheck
+            - run: npm test
+            - run: npm publish --provenance --access public --tag "$DIST_TAG"
+              env:
+                  DIST_TAG: ${{ inputs.dist-tag }}
+                  NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

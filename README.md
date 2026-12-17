@@ -2,12 +2,52 @@
 
 CLI oficial da Zoppy (`@zoppy/cli`, binário `zoppy`). Opera a sua conta pelo terminal com o mesmo catálogo de tools do Copiloto e do MCP, com a mesma sessão e as mesmas permissões.
 
-> Em desenvolvimento na milestone Atlas autônomo. O pacote ainda não está publicado no npm.
+> Em beta na milestone Atlas autônomo: as versões saem na dist-tag `beta` do npm; a `latest` vem no fechamento da milestone.
 
 ## Requisitos
 
-- Node.js 22.12 ou superior.
+- Node.js 22.12 ou superior, no Linux ou no macOS.
 - Conta Zoppy com acesso ao Copiloto.
+
+## Instalação
+
+```sh
+npm install -g @zoppy/cli@beta
+zoppy --version
+```
+
+Sem instalar: `npx @zoppy/cli@beta <comando>`.
+
+## Agentes de IA
+
+`zoppy agent setup <agente>` liga o seu agente ao MCP remoto da Zoppy (`https://mcp.zoppy.com.br/mcp`); o agente autentica no navegador na primeira vez. Não precisa de `zoppy login`.
+
+| Agente           | Arquivo alterado                                                            |
+| ---------------- | --------------------------------------------------------------------------- |
+| `claude-code`    | `~/.claude.json` (`mcpServers.zoppy`)                                       |
+| `cursor`         | `~/.cursor/mcp.json` (`mcpServers.zoppy`)                                   |
+| `codex`          | `~/.codex/config.toml` (`[mcp_servers.zoppy]`; respeita `CODEX_HOME`)       |
+| `vscode`         | `mcp.json` do usuário do VS Code (`servers.zoppy`)                          |
+| `claude-desktop` | `claude_desktop_config.json` (via `npx mcp-remote`, que faz a autenticação) |
+
+```sh
+zoppy agent setup claude-code
+zoppy agent setup codex --json
+zoppy agent setup cursor --config ./.cursor/mcp.json   # config do projeto, em vez da do usuário
+```
+
+Só a entrada `zoppy` muda; o resto do arquivo fica como estava. Rodar de novo com tudo igual não grava nada; quando há mudança, o arquivo anterior é copiado antes para `<arquivo>.zoppy-backup-<data>`. Um arquivo com comentários (JSONC) não é reescrito: o comando sai com `1` e mostra o trecho para colar à mão. `--url` troca o endereço do MCP (o padrão segue o ambiente, inclusive `ZOPPY_MCP_URL`).
+
+### Skills
+
+`zoppy skills install` grava os roteiros curados da Zoppy (os mesmos do Copiloto) como skills: um `zoppy-<roteiro>/SKILL.md` por roteiro em `./.claude/skills`, ou no diretório de `--target`. Usa a sessão do `zoppy login`.
+
+```sh
+zoppy skills install
+zoppy skills install --target ~/.claude/skills --json
+```
+
+Rodar de novo atualiza só o que mudou; skills que não começam com `zoppy-` não são tocadas.
 
 ## Uso
 
@@ -105,7 +145,7 @@ No terminal, a pergunta mostra a empresa ativa (a última vista pela CLI). Algum
 
 ### Sessão
 
-A sessão fica em `~/.config/zoppy/credentials.enc` (modo `0600`), cifrada com AES-256-GCM e chave derivada da máquina e do usuário do sistema. O access token é renovado sozinho pelo refresh token; a conexão dura até 7 dias e depois pede novo `zoppy login`.
+A sessão fica em `~/.config/zoppy/credentials.enc` (modo `0600`), cifrada com AES-256-GCM. A chave fica no keychain do sistema (Keychain do macOS; no Linux, o Secret Service do GNOME Keyring ou KWallet, via `secret-tool`). Sem keychain disponível (servidor sem D-Bus, contêiner, Windows) ou com `ZOPPY_NO_KEYCHAIN=1`, a chave é derivada da máquina e do usuário do sistema; o `zoppy login` diz qual das duas foi usada. O `zoppy logout` da última sessão apaga o arquivo e a chave. O access token é renovado sozinho pelo refresh token; a conexão dura até 7 dias e depois pede novo `zoppy login`.
 
 ## Desenvolvimento
 

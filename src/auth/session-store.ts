@@ -5,6 +5,7 @@ import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CliError, ExitCode } from '../output/exit-codes.js';
+import { KeyVault, VaultUnavailableError } from './keychain.js';
 
 export interface Session {
     env: string;
@@ -27,37 +28,55 @@ export interface StoreData {
 
 interface EncryptedFile {
     v: 1;
+    /** Where the key came from: the OS keychain, or (absent) derived from this machine and user. */
+    key?: 'keychain';
     salt: string;
     iv: string;
     tag: string;
     data: string;
 }
 
+interface StoreKey {
+    source: 'keychain' | 'machine';
+    secret: string;
+}
+
+/** Shown after login when the keychain could not be used. */
+export const FILE_STORAGE = 'arquivo cifrado (chave da máquina)';
+
 const FILE_NAME = 'credentials.enc';
 const LOCK_NAME = 'credentials.lock';
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 15_000;
 
-/** The file exists but does not open here: other machine, changed hostname, or corrupted. login overwrites it, logout removes it. */
+/** The file exists but does not open here: other machine, changed hostname, key gone from the keychain, or corrupted. login overwrites it, logout removes it. */
 export class UnreadableStoreError extends CliError {
-    public constructor(filePath: string) {
-        super(
-            `Não foi possível abrir ${filePath} (arquivo de outra máquina, hostname alterado ou corrompido). Rode "zoppy login" para entrar de novo.`,
-            ExitCode.Unauthenticated
-        );
+    public constructor(filePath: string, reason = 'arquivo de outra máquina, hostname alterado ou corrompido') {
+        super(`Não foi possível abrir ${filePath} (${reason}). Rode "zoppy login" para entrar de novo.`, ExitCode.Unauthenticated);
         this.name = 'UnreadableStoreError';
     }
 }
 
 /**
- * Encrypted file store (AES-256-GCM, mode 0600). The key is derived from this machine and this OS user, so a copied
- * file does not open elsewhere. It does not protect against code running as the same user: the OS keychain does.
+ * Encrypted file store (AES-256-GCM, mode 0600). The key is a random secret kept in the OS keychain (macOS Keychain,
+ * Linux Secret Service) when there is one; without it, a key derived from this machine and this OS user, so a copied
+ * file does not open elsewhere. With the keychain, the file alone opens nothing.
  */
 export class SessionStore {
+    /** The keychain is asked once per process: every read and write of the same run reuses the answer. */
+    private vaultSecret?: Promise<string | undefined>;
+    private lastSource?: StoreKey['source'];
+
     public constructor(
         private readonly dir: string,
-        private readonly machineSecret: string = defaultMachineSecret()
+        private readonly machineSecret: string = defaultMachineSecret(),
+        private readonly vault: KeyVault | null = null
     ) {}
+
+    /** Where the last write put the key: the keychain name, or the machine-derived fallback. */
+    public get storage(): string {
+        return this.lastSource === 'keychain' && this.vault ? this.vault.name : FILE_STORAGE;
+    }
 
     public get filePath(): string {
         return join(this.dir, FILE_NAME);
@@ -74,17 +93,22 @@ export class SessionStore {
         return this.decrypt(raw);
     }
 
-    /** Drops the credentials file (the only way out of a store this machine cannot open). */
+    /** Drops the credentials file and its key (logout of the last session, or a store this machine cannot open). */
     public async remove(): Promise<void> {
         await rm(this.filePath, { force: true });
+        if (!this.vault) return;
+        this.vaultSecret = Promise.resolve(undefined);
+        await this.vault.remove().catch(() => undefined);
     }
 
     public async write(data: StoreData): Promise<void> {
         await mkdir(this.dir, { recursive: true, mode: 0o700 });
+        const key: StoreKey = await this.writeKey();
         const tmp: string = `${this.filePath}.${process.pid}.tmp`;
         const handle = await open(tmp, 'w', 0o600);
         try {
-            await handle.writeFile(this.encrypt(data), 'utf8');
+            await handle.writeFile(this.encrypt(data, key), 'utf8');
+            this.lastSource = key.source;
         } finally {
             await handle.close();
         }
@@ -130,13 +154,41 @@ export class SessionStore {
         }
     }
 
-    private encrypt(data: StoreData): string {
+    /**
+     * The keychain key, created on the first write; a keychain that cannot be reached (no D-Bus, headless, locked and
+     * dismissed) falls back to the machine key. An older machine-key file moves to the keychain on its next write.
+     */
+    private async writeKey(): Promise<StoreKey> {
+        if (!this.vault) return { source: 'machine', secret: this.machineSecret };
+        try {
+            const existing: string | undefined = await this.readVault();
+            if (existing) return { source: 'keychain', secret: existing };
+            await this.vault.set(randomBytes(32).toString('hex'));
+            // Read back: when two first logins race, both end up encrypting with the key that stayed in the keychain.
+            const stored: string | undefined = await this.vault.get();
+            if (!stored) throw new VaultUnavailableError('o item gravado não foi relido');
+            this.vaultSecret = Promise.resolve(stored);
+            return { source: 'keychain', secret: stored };
+        } catch (error) {
+            if (!(error instanceof VaultUnavailableError)) throw error;
+            return { source: 'machine', secret: this.machineSecret };
+        }
+    }
+
+    private readVault(): Promise<string | undefined> {
+        if (!this.vault) return Promise.resolve(undefined);
+        this.vaultSecret ??= this.vault.get();
+        return this.vaultSecret;
+    }
+
+    private encrypt(data: StoreData, key: StoreKey): string {
         const salt: Buffer = randomBytes(16);
         const iv: Buffer = randomBytes(12);
-        const cipher = createCipheriv('aes-256-gcm', this.key(salt), iv);
+        const cipher = createCipheriv('aes-256-gcm', this.key(key.secret, salt), iv);
         const encrypted: Buffer = Buffer.concat([cipher.update(JSON.stringify(data), 'utf8'), cipher.final()]);
         const file: EncryptedFile = {
             v: 1,
+            ...(key.source === 'keychain' ? { key: 'keychain' as const } : {}),
             salt: salt.toString('base64'),
             iv: iv.toString('base64'),
             tag: cipher.getAuthTag().toString('base64'),
@@ -145,20 +197,42 @@ export class SessionStore {
         return JSON.stringify(file);
     }
 
-    private decrypt(raw: string): StoreData {
+    private async decrypt(raw: string): Promise<StoreData> {
+        let file: EncryptedFile;
         try {
-            const file: EncryptedFile = JSON.parse(raw) as EncryptedFile;
-            const decipher = createDecipheriv('aes-256-gcm', this.key(Buffer.from(file.salt, 'base64')), Buffer.from(file.iv, 'base64'));
+            file = JSON.parse(raw) as EncryptedFile;
+        } catch {
+            throw new UnreadableStoreError(this.filePath);
+        }
+        const secret: string = file.key === 'keychain' ? await this.keychainSecret() : this.machineSecret;
+        try {
+            const decipher = createDecipheriv(
+                'aes-256-gcm',
+                this.key(secret, Buffer.from(file.salt, 'base64')),
+                Buffer.from(file.iv, 'base64')
+            );
             decipher.setAuthTag(Buffer.from(file.tag, 'base64'));
             const plain: string = Buffer.concat([decipher.update(Buffer.from(file.data, 'base64')), decipher.final()]).toString('utf8');
+            this.lastSource = file.key === 'keychain' ? 'keychain' : 'machine';
             return { ...emptyStore(), ...(JSON.parse(plain) as Partial<StoreData>) };
         } catch {
             throw new UnreadableStoreError(this.filePath);
         }
     }
 
-    private key(salt: Buffer): Buffer {
-        return scryptSync(this.machineSecret, salt, 32);
+    /** The file says its key is in the keychain: without that key (item removed, keychain unreachable) it does not open. */
+    private async keychainSecret(): Promise<string> {
+        const reason = 'a chave da sessão fica no keychain do sistema e não foi encontrada';
+        const secret: string | undefined = await this.readVault().catch((error: unknown) => {
+            if (error instanceof VaultUnavailableError) return undefined;
+            throw error;
+        });
+        if (!secret) throw new UnreadableStoreError(this.filePath, reason);
+        return secret;
+    }
+
+    private key(secret: string, salt: Buffer): Buffer {
+        return scryptSync(secret, salt, 32);
     }
 }
 

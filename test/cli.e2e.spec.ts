@@ -30,7 +30,12 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(authorize.searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
         expect(authorize.searchParams.get('resource')).toBe(api.resource);
         expect(authorize.searchParams.get('scope')).toBe('mcp:operate segments:read segments:write');
-        expect(JSON.parse(run.stdout)).toMatchObject({ env: 'custom', apiUrl: api.url, scopes: ['mcp:operate', 'segments:read'] });
+        expect(JSON.parse(run.stdout)).toMatchObject({
+            env: 'custom',
+            apiUrl: api.url,
+            scopes: ['mcp:operate', 'segments:read'],
+            storage: 'arquivo cifrado (chave da máquina)'
+        });
         const exchange = api.tokenRequests.find((form: Record<string, string>) => form.grant_type === 'authorization_code');
         expect(exchange?.redirect_uri).toBe(authorize.searchParams.get('redirect_uri'));
         const file = join(dir, 'credentials.enc');
@@ -199,6 +204,7 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(api.revoked).toHaveLength(1);
         expect(api.grantRevoked()).toBe(true);
         expect(after.code).toBe(3);
+        await expect(stat(join(dir, 'credentials.enc'))).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
     it('E14 argumento inválido sai com 2', async () => {

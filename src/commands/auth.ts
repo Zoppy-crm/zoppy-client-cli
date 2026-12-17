@@ -57,7 +57,7 @@ async function logoutSession(ctx: CommandContext): Promise<void> {
 
 export async function whoamiCommand(ctx: CommandContext): Promise<void> {
     const result = await ctx.mcp.callTool('whoami', {});
-    await ctx.manifest.observeCompany(result.activeCompany?.id ?? null);
+    await ctx.manifest.observeCompany(result.activeCompany);
     const session: Session = await ctx.sessions.current();
     const data: Record<string, unknown> = (result.data ?? {}) as Record<string, unknown>;
     const view: Record<string, unknown> = {

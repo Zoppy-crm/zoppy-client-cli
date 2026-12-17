@@ -2,10 +2,9 @@ import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printData, renderTable } from '../output/output.js';
 import { CommandContext } from './context.js';
-import { invokeTool } from './invoke.js';
+import { ASSUME_COMPANY, invokeTool } from './invoke.js';
 
 const LIST_COMPANIES = 'list_my_companies';
-const ASSUME_COMPANY = 'assume_company';
 
 interface Company {
     id: string;
@@ -37,7 +36,6 @@ export async function companyListCommand(ctx: CommandContext, options: { search?
 export async function companyUseCommand(ctx: CommandContext, companyId: string, options: { yes?: boolean }): Promise<void> {
     const tool: ToolManifestItem = await operatorTool(ctx, ASSUME_COMPANY);
     const result: ToolCallResult = await invokeTool(ctx, tool, { companyId }, options.yes === true);
-    await ctx.manifest.invalidate();
     const company: Company = result.data as Company;
     printData({ activeCompany: company }, ctx.output, () => `Empresa ativa: ${company.name} (${company.id}).`);
 }

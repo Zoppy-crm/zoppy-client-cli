@@ -80,7 +80,9 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         const run = await runCli(['workflows', 'update', '--id', 'wf-ativo', '--yes'], env);
 
         expect(run.code).toBe(6);
-        expect(JSON.parse(run.stderr).error.message).toContain('O alvo mudou');
+        expect(run.stderr).toContain('Confirmado com --yes: Editar o workflow ativo "Boas-vindas"');
+        expect(JSON.parse(run.stderr.trim().split('\n').pop() as string).error.message).toContain('O alvo mudou');
+        expect(run.stderr).not.toContain('conf-');
         expect(api.calls).toHaveLength(2);
     });
 

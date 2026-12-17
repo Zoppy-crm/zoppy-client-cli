@@ -66,4 +66,10 @@ describe('flagsForSchema', () => {
 
         expect(flags.map((flag: SchemaFlag) => flag.property)).toEqual(['ok']);
     });
+
+    it('S5 propriedade no* (que o commander leria como negação) fica só no --arg', () => {
+        const flags = flagsForSchema({ properties: { noReply: { type: 'boolean' }, no: {}, notes: { type: 'string' } } });
+
+        expect(flags.map((flag: SchemaFlag) => flag.property)).toEqual(['notes']);
+    });
 });

@@ -1,0 +1,67 @@
+import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
+import { printData, renderTable, renderValue } from '../output/output.js';
+import { buildArguments } from './arguments.js';
+import { CommandContext } from './context.js';
+import { invokeTool } from './invoke.js';
+
+export async function toolsListCommand(ctx: CommandContext, options: { domain?: string; refresh?: boolean }): Promise<void> {
+    const domain: string | undefined = options.domain;
+    const tools: ToolManifestItem[] = (await ctx.manifest.tools({ refresh: options.refresh === true })).filter(
+        (tool: ToolManifestItem) => !domain || tool.domain === domain
+    );
+    const view: Array<Pick<ToolManifestItem, 'name' | 'domain' | 'cliPath' | 'effect' | 'description'>> = tools.map(
+        (tool: ToolManifestItem) => ({
+            name: tool.name,
+            domain: tool.domain,
+            cliPath: tool.cliPath,
+            effect: tool.effect,
+            description: tool.description
+        })
+    );
+    printData(view, ctx.output, () =>
+        renderTable(
+            tools.map((tool: ToolManifestItem) => ({ name: tool.name, domain: tool.domain, effect: tool.effect, cliPath: tool.cliPath })),
+            [
+                { key: 'name', title: 'TOOL' },
+                { key: 'domain', title: 'DOMÍNIO' },
+                { key: 'effect', title: 'EFEITO' },
+                { key: 'cliPath', title: 'CLI PATH' }
+            ]
+        )
+    );
+}
+
+export async function schemaCommand(ctx: CommandContext, name: string): Promise<void> {
+    const tool: ToolManifestItem = await ctx.manifest.find(name);
+    const view: Record<string, unknown> = {
+        name: tool.name,
+        domain: tool.domain,
+        cliPath: tool.cliPath,
+        effect: tool.effect,
+        description: tool.description,
+        inputSchema: tool.inputSchema
+    };
+    printData(view, ctx.output, () =>
+        [`${tool.name} (${tool.effect}) · ${tool.cliPath}`, tool.description, '', JSON.stringify(tool.inputSchema, null, 2)].join('\n')
+    );
+}
+
+export async function callCommand(
+    ctx: CommandContext,
+    name: string,
+    options: { input?: string; arg: string[]; yes?: boolean }
+): Promise<void> {
+    const args: Record<string, unknown> = await buildArguments(options.input, options.arg);
+    await runToolCommand(ctx, await ctx.manifest.find(name), args, options.yes === true);
+}
+
+/** `call` and the commands generated from cliPath share the same path to the server and the same output. */
+export async function runToolCommand(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    args: Record<string, unknown>,
+    yes: boolean
+): Promise<void> {
+    const result: ToolCallResult = await invokeTool(ctx, tool, args, yes);
+    printData(result, ctx.output, () => renderValue(result.data));
+}

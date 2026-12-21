@@ -15,16 +15,24 @@ export interface ManifestKey {
 export interface ManifestEntry {
     key: ManifestKey;
     fetchedAt: number;
-    /** Active company seen in tool responses since the fetch; undefined until the first call answers. */
-    companyId?: string | null;
-    /** Name of that company, shown in confirmation prompts. */
-    companyName?: string | null;
     tools: ToolManifestItem[];
+}
+
+/**
+ * Active company last seen in a tool response, kept apart from the catalog so a refetch (TTL, company switch, unknown
+ * tool) does not lose it: the confirmation prompt shows it right after `company use`.
+ */
+export interface StoredCompany {
+    /** Login it was seen with; a new login (new client) does not inherit the previous user's company. */
+    clientId: string;
+    id: string | null;
+    name: string | null;
 }
 
 interface CacheFile {
     v: 1;
     entries: Record<string, ManifestEntry>;
+    companies?: Record<string, StoredCompany>;
 }
 
 const FILE_NAME = 'manifest.json';
@@ -43,10 +51,30 @@ export class ManifestCache {
         await this.save(file);
     }
 
+    /** Drops the catalog only; the active company stays. */
     public async remove(env: string): Promise<void> {
         const file: CacheFile = await this.load();
         if (!(env in file.entries)) return;
         delete file.entries[env];
+        await this.save(file);
+    }
+
+    public async readCompany(env: string): Promise<StoredCompany | undefined> {
+        return (await this.load()).companies?.[env];
+    }
+
+    public async writeCompany(env: string, company: StoredCompany): Promise<void> {
+        const file: CacheFile = await this.load();
+        file.companies = { ...file.companies, [env]: company };
+        await this.save(file);
+    }
+
+    /** Logout: neither the catalog nor the company of that session stays behind. */
+    public async forget(env: string): Promise<void> {
+        const file: CacheFile = await this.load();
+        if (!(env in file.entries) && !(env in (file.companies ?? {}))) return;
+        delete file.entries[env];
+        delete file.companies?.[env];
         await this.save(file);
     }
 

@@ -16,6 +16,8 @@ export interface RequestOptions {
     multipart?: FormData;
     /** Aborts the request after this long (default 10 s, well under the 30 s after which a session lock counts as stale). */
     timeoutMs?: number;
+    /** Ctrl+C while following: aborts the request in flight instead of waiting for it to answer (exit 130). */
+    signal?: AbortSignal;
 }
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
@@ -44,13 +46,14 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     const timeoutMs: number = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     traceRequest(method, url, headers, options);
     const started: number = Date.now();
+    const timeout: AbortSignal = AbortSignal.timeout(timeoutMs);
     try {
         const response: Response = await fetch(url, {
             method,
             headers,
             body: options.multipart ?? body,
             redirect: 'manual',
-            signal: AbortSignal.timeout(timeoutMs)
+            signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
         });
         const parsed: HttpResponse = { status: response.status, body: await parseBody(response) };
         traceResponse(parsed, Date.now() - started);
@@ -58,6 +61,7 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     } catch (error) {
         trace?.(`<- ${(error as Error)?.name ?? 'erro'} após ${Date.now() - started} ms`);
         const origin: string = new URL(url).origin;
+        if (options.signal?.aborted) throw new CliError('Interrompido.', ExitCode.Interrupted);
         if ((error as Error)?.name === 'TimeoutError') {
             throw new CliError(`${origin} não respondeu em ${Math.round(timeoutMs / 1000)} s.`, ExitCode.Transient);
         }

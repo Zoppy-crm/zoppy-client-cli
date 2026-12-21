@@ -1,9 +1,11 @@
-import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import { Argument, Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import { agentSetupCommand, AgentName, AGENTS, AgentSetupOptions } from './commands/agent-setup.js';
 import { loginCommand, logoutCommand, whoamiCommand } from './commands/auth.js';
 import { buildContext, CommandContext, GlobalOptions } from './commands/context.js';
 import { companyListCommand, companyUseCommand } from './commands/company.js';
 import { GET_TASK, watchOptions } from './commands/follow.js';
 import { importsUploadCommand } from './commands/imports.js';
+import { DEFAULT_SKILLS_DIR, skillsInstallCommand } from './commands/skills.js';
 import { attachToolCommands, collect, pathIsKnown, ToolExtras } from './commands/tool-commands.js';
 import { callCommand, runToolCommand, schemaCommand, toolsListCommand } from './commands/tools.js';
 import { configureHttpTrace } from './api/http.js';
@@ -23,7 +25,10 @@ const FIXED_PATHS: readonly string[][] = [
     ['tools', 'list'],
     ['company', 'list'],
     ['company', 'use'],
-    ['imports', 'upload']
+    ['imports', 'upload'],
+    // Local groups, with no catalog domain of the same name: their help works without a session.
+    ['agent'],
+    ['skills']
 ];
 
 /** Options this CLI adds to known tools on top of their schema. */
@@ -164,6 +169,24 @@ function buildProgram(): Command {
         .command('upload <arquivo>')
         .description('Envia uma planilha CSV ou XLSX e devolve o mapeamento de colunas para revisar (com o ID do rascunho)')
         .action(async (path: string) => importsUploadCommand(ctx(), path));
+
+    program
+        .command('agent')
+        .description('Conecta agentes de IA (Claude Code, Cursor, Codex, VS Code, Claude Desktop) ao MCP da Zoppy')
+        .command('setup')
+        .description('Configura o servidor MCP remoto da Zoppy no agente, com cópia do arquivo antes de alterar')
+        .addArgument(new Argument('<agente>', 'agente a configurar').choices([...AGENTS]))
+        .option('--url <url>', 'endereço do MCP (padrão: o do ambiente da sessão)')
+        .option('--config <arquivo>', 'arquivo de configuração do agente, se não estiver no lugar padrão')
+        .action(async (agent: AgentName, options: AgentSetupOptions) => agentSetupCommand(ctx(), agent, options));
+
+    program
+        .command('skills')
+        .description('Roteiros curados da Zoppy como skills para agentes')
+        .command('install')
+        .description('Grava um SKILL.md por roteiro da Zoppy (list_recipes + load_recipe) no diretório alvo')
+        .option('--target <dir>', 'diretório das skills', DEFAULT_SKILLS_DIR)
+        .action(async (options: { target?: string }) => skillsInstallCommand(ctx(), options));
 
     return program;
 }

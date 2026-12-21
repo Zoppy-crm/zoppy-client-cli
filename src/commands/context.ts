@@ -1,5 +1,6 @@
 import { McpClient } from '../api/mcp-client.js';
 import { SessionManager } from '../auth/session-manager.js';
+import { defaultVault } from '../auth/keychain.js';
 import { SessionStore } from '../auth/session-store.js';
 import { cacheDir, configDir } from '../config/paths.js';
 import { requestedSessionName } from '../config/environments.js';
@@ -25,7 +26,7 @@ export interface CommandContext {
 }
 
 export function buildContext(options: GlobalOptions, env: NodeJS.ProcessEnv = process.env): CommandContext {
-    const store: SessionStore = new SessionStore(configDir(env));
+    const store: SessionStore = new SessionStore(configDir(env), undefined, defaultVault(configDir(env), env));
     const requestedEnv: string | undefined = requestedSessionName(options.env, env);
     const sessions: SessionManager = new SessionManager(store, requestedEnv);
     const mcp: McpClient = new McpClient(sessions);

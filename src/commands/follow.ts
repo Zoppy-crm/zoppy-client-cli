@@ -2,6 +2,7 @@ import { InvalidArgumentError, Option } from 'commander';
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
+import { terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
 import { invokeTool } from './invoke.js';
 
@@ -35,8 +36,16 @@ export interface FollowDeps {
 /** Ctrl+C while following: stop asking, say how to act on the work that goes on in the server, exit 130. */
 export interface Interruption {
     readonly stopped: boolean;
+    /** Resolves on Ctrl+C: ends the pause between reads. */
     readonly signal: Promise<void>;
+    /** Aborted on Ctrl+C: ends the request in flight, which may take up to two minutes to answer. */
+    readonly abort: AbortSignal;
     dispose(): void;
+}
+
+/** Ctrl+C reached while a request was in flight: the follower turns it into its own exit 130 with the next command. */
+export function interrupted(error: unknown, interruption: Interruption): boolean {
+    return interruption.stopped || (error instanceof CliError && error.exitCode === ExitCode.Interrupted);
 }
 
 export const defaultFollowDeps: FollowDeps = {
@@ -49,9 +58,11 @@ export const defaultFollowDeps: FollowDeps = {
         let stopped = false;
         let resolveSignal: () => void = () => undefined;
         const signal: Promise<void> = new Promise<void>((resolve: () => void) => (resolveSignal = resolve));
+        const controller: AbortController = new AbortController();
         const onSigint = (): void => {
             stopped = true;
             resolveSignal();
+            controller.abort();
         };
         process.once('SIGINT', onSigint);
         return {
@@ -59,6 +70,7 @@ export const defaultFollowDeps: FollowDeps = {
                 return stopped;
             },
             signal,
+            abort: controller.signal,
             dispose: (): void => void process.removeListener('SIGINT', onSigint)
         };
     }
@@ -94,9 +106,10 @@ export async function watchTask(
     let failures = 0;
     try {
         for (;;) {
-            const result: ToolCallResult | undefined = await invokeTool(ctx, tool, args, false).then(
+            const result: ToolCallResult | undefined = await invokeTool(ctx, tool, args, false, terminalIo(), interruption.abort).then(
                 (value: ToolCallResult) => ((failures = 0), value),
                 (error: unknown) => {
+                    if (interrupted(error, interruption)) throw stoppedWatching(String(args.taskId ?? ''));
                     if (!isTransient(error) || ++failures > MAX_TRANSIENT_FAILURES) throw error;
                     printProgress(`Falha temporária ao ler a tarefa (${(error as Error).message}); tentando de novo.`, ctx.output);
                     return undefined;
@@ -187,9 +200,10 @@ export async function followPoll(
                 inputSchema: {}
             };
             try {
-                result = await invokeTool(ctx, tool, directive.arguments, false);
+                result = await invokeTool(ctx, tool, directive.arguments, false, terminalIo(), interruption.abort);
                 failures = 0;
             } catch (error) {
+                if (interrupted(error, interruption)) throw stoppedPolling(directive);
                 if (!isTransient(error) || ++failures > MAX_TRANSIENT_FAILURES) throw error;
                 printProgress(`Falha temporária no poll (${(error as Error).message}); tentando de novo.`, ctx.output);
             }

@@ -1,7 +1,10 @@
 const REDACTED = '[redacted]';
 
-/** Keys whose values are credentials anywhere they show up: OAuth forms and responses, upload tickets, PKCE. */
-const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl/i;
+/**
+ * Keys whose values are credentials anywhere they show up: OAuth forms and responses, upload tickets, PKCE, and the
+ * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
+ */
+const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
 
 /** `Authorization: Bearer x` / `Ticket x` keep the scheme so the log still says which credential went out. */
 export function redactHeaders(headers: Record<string, string>): Record<string, string> {

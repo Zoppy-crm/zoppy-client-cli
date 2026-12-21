@@ -17,7 +17,9 @@ export function cliEnv(configDir: string, api: { url: string; resource: string }
         ZOPPY_CACHE_DIR: `${configDir}/cache`,
         ZOPPY_API_URL: api.url,
         ZOPPY_MCP_RESOURCE: api.resource,
-        ZOPPY_NO_BROWSER: '1'
+        ZOPPY_NO_BROWSER: '1',
+        // Never the developer's real keychain: the keychain path has its own specs with a fake.
+        ZOPPY_NO_KEYCHAIN: '1'
     };
 }
 
@@ -26,19 +28,26 @@ export function runCli(args: string[], env: NodeJS.ProcessEnv, stdin?: string): 
     return collect(child, stdin);
 }
 
-/** Runs the CLI and sends it SIGINT (Ctrl+C) once its stderr matches `pattern`. */
-export function runCliInterrupted(args: string[], env: NodeJS.ProcessEnv, pattern: RegExp): Promise<CliRun> {
+/** Runs the CLI and sends it SIGINT (Ctrl+C) once its stderr matches `trigger`, or once `trigger()` turns true. */
+export function runCliInterrupted(args: string[], env: NodeJS.ProcessEnv, trigger: RegExp | (() => boolean)): Promise<CliRun> {
     const child: ChildProcess = spawn(process.execPath, [CLI_PATH, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const done: Promise<CliRun> = collect(child);
     let buffer = '';
     let sent = false;
-    child.stderr?.on('data', (chunk: Buffer) => {
-        buffer += chunk.toString();
-        if (!sent && pattern.test(buffer)) {
-            sent = true;
-            child.kill('SIGINT');
-        }
-    });
-    return collect(child);
+    const interrupt = (): void => {
+        if (sent) return;
+        sent = true;
+        child.kill('SIGINT');
+    };
+    if (trigger instanceof RegExp) {
+        child.stderr?.on('data', (chunk: Buffer) => {
+            buffer += chunk.toString();
+            if (trigger.test(buffer)) interrupt();
+        });
+        return done;
+    }
+    const timer: NodeJS.Timeout = setInterval(() => trigger() && interrupt(), 20);
+    return done.finally(() => clearInterval(timer));
 }
 
 /** Starts `zoppy login` and plays the browser: follows the printed authorize URL back to the loopback callback. */

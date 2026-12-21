@@ -1,0 +1,86 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildContext } from '../src/commands/context.js';
+import { FollowDeps, Interruption } from '../src/commands/follow.js';
+import { importsUploadCommand } from '../src/commands/imports.js';
+import { CliError } from '../src/output/exit-codes.js';
+import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { cliEnv, loginThroughBrowser } from './support/run-cli.js';
+
+/** No real pauses; `stopAfter` pauses in, the user presses Ctrl+C. */
+function instantDeps(stopAfter = Infinity): FollowDeps {
+    let pauses = 0;
+    let stopped = false;
+    return {
+        sleep: async (): Promise<void> => void (++pauses >= stopAfter && (stopped = true)),
+        interruption: (): Interruption => ({
+            get stopped(): boolean {
+                return stopped;
+            },
+            signal: new Promise<void>(() => undefined),
+            abort: new AbortController().signal,
+            dispose: (): void => undefined
+        })
+    };
+}
+
+describe('imports upload: fim da análise da planilha', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let sheet: string;
+
+    const upload = async (options: FakeOptions, deps: FollowDeps): Promise<{ error: CliError; stdout: string }> => {
+        api = await startFakeZoppyApi(options);
+        const env: NodeJS.ProcessEnv = cliEnv(dir, api);
+        await loginThroughBrowser(env);
+        // The spawned CLI ran with HOME=dir, which is part of the key of the credentials file.
+        vi.stubEnv('HOME', dir);
+        let stdout = '';
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stdout += String(chunk)), true));
+        const error: unknown = await importsUploadCommand(buildContext({ json: true, quiet: true }, env), sheet, deps).catch(
+            (caught: unknown) => caught
+        );
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+        return { error: error as CliError, stdout };
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-imports-'));
+        sheet = join(dir, 'clientes.csv');
+        await writeFile(sheet, 'nome\nAna\n');
+    });
+
+    afterEach(async () => {
+        await api?.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('IM1 análise que falha: o rascunho vai para o stdout e a saída é 1, com o ID e o comando para ver', async () => {
+        const { error, stdout } = await upload({ mapping: 'FAILED' }, instantDeps());
+
+        expect(error.exitCode).toBe(1);
+        expect(error.message).toContain('zoppy imports mapping get draft-1');
+        expect(error.details).toEqual({ draftId: 'draft-1', status: 'FAILED' });
+        expect(JSON.parse(stdout).data).toMatchObject({ draftId: 'draft-1', status: 'FAILED' });
+    });
+
+    it('IM2 análise que não termina nas rodadas: saída 7 com o ID do rascunho', async () => {
+        const { error } = await upload({ mapping: 'ANALYZING' }, instantDeps());
+
+        expect(error.exitCode).toBe(7);
+        expect(error.message).toContain('zoppy imports mapping get draft-1');
+        expect(api.calls.filter((call) => call.name === 'get_import_mapping')).toHaveLength(30);
+    });
+
+    it('IM3 Ctrl+C esperando a análise: saída 130, o rascunho continua no servidor', async () => {
+        const { error, stdout } = await upload({ mapping: 'ANALYZING' }, instantDeps(1));
+
+        expect(error.exitCode).toBe(130);
+        expect(error.message).toContain('rascunho draft-1 continua no servidor');
+        expect(stdout).toBe('');
+        expect(api.calls.filter((call) => call.name === 'get_import_mapping')).toHaveLength(1);
+    });
+});

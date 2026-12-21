@@ -5,7 +5,8 @@ import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
 import { CommandContext } from './context.js';
-import { defaultFollowDeps, FollowDeps, Interruption } from './follow.js';
+import { terminalIo } from './confirm.js';
+import { defaultFollowDeps, FollowDeps, interrupted, Interruption } from './follow.js';
 import { invokeTool } from './invoke.js';
 import { printResult } from './tools.js';
 
@@ -56,7 +57,15 @@ export async function importsUploadCommand(ctx: CommandContext, path: string, de
         printResult(ctx, { data: { draftId }, activeCompany: null });
         return;
     }
-    printResult(ctx, await waitForMapping(ctx, mappingTool, draftId, deps));
+    const mapping: ToolCallResult = await waitForMapping(ctx, mappingTool, draftId, deps);
+    printResult(ctx, mapping);
+    if (statusOf(mapping) === 'FAILED') {
+        throw new CliError(
+            `A análise da planilha falhou (rascunho ${draftId}). Corrija a planilha e envie de novo; detalhes: ${mappingCommand(draftId)}`,
+            ExitCode.Generic,
+            { draftId, status: 'FAILED' }
+        );
+    }
 }
 
 async function fileSize(path: string): Promise<number> {
@@ -88,21 +97,49 @@ function checkFile(path: string, size: number, ticket: UploadTicket): void {
     }
 }
 
-/** The server analyses the sheet after the upload; the mapping is worth returning only once it leaves ANALYZING. */
+/**
+ * The server analyses the sheet after the upload; the mapping is worth returning only once it leaves ANALYZING.
+ * Still analyzing after about a minute is exit 7 and Ctrl+C is exit 130, both with the draft ID and the command to
+ * come back: the draft stays on the server either way.
+ */
 async function waitForMapping(ctx: CommandContext, tool: ToolManifestItem, draftId: string, deps: FollowDeps): Promise<ToolCallResult> {
     const interruption: Interruption = deps.interruption();
+    const read = (): Promise<ToolCallResult> =>
+        invokeTool(ctx, tool, { draftId }, false, terminalIo(), interruption.abort).catch((error: unknown) => {
+            if (interrupted(error, interruption)) throw stoppedWaiting(draftId);
+            throw error;
+        });
     try {
-        let result: ToolCallResult = await invokeTool(ctx, tool, { draftId }, false);
-        for (let round = 1; statusOf(result) === 'ANALYZING' && round < MAX_MAPPING_ROUNDS; round += 1) {
+        let result: ToolCallResult = await read();
+        for (let round = 1; statusOf(result) === 'ANALYZING'; round += 1) {
+            if (round >= MAX_MAPPING_ROUNDS) {
+                throw new CliError(
+                    `A planilha ainda está em análise (rascunho ${draftId}). Consulte mais tarde com: ${mappingCommand(draftId)}`,
+                    ExitCode.Transient,
+                    { draftId, status: 'ANALYZING' }
+                );
+            }
             printProgress(`Analisando a planilha (rascunho ${draftId})...`, ctx.output);
             await deps.sleep(MAPPING_PAUSE_MS, interruption);
-            if (interruption.stopped) break;
-            result = await invokeTool(ctx, tool, { draftId }, false);
+            if (interruption.stopped) throw stoppedWaiting(draftId);
+            result = await read();
         }
         return result;
     } finally {
         interruption.dispose();
     }
+}
+
+function stoppedWaiting(draftId: string): CliError {
+    return new CliError(
+        `Parou de esperar a análise; o rascunho ${draftId} continua no servidor. Consulte com: ${mappingCommand(draftId)}`,
+        ExitCode.Interrupted,
+        { draftId }
+    );
+}
+
+function mappingCommand(draftId: string): string {
+    return `zoppy imports mapping get ${draftId}`;
 }
 
 function statusOf(result: ToolCallResult): unknown {

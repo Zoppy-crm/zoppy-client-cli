@@ -3,7 +3,7 @@ import { SessionManager } from '../auth/session-manager.js';
 import { Session } from '../auth/session-store.js';
 import { CLI_VERSION } from '../config/version.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
-import { ManifestCache, ManifestEntry, ManifestKey } from './manifest-cache.js';
+import { ManifestCache, ManifestEntry, ManifestKey, StoredCompany } from './manifest-cache.js';
 
 /** A cached catalog older than this is refetched even when nothing else changed. */
 export interface ActiveCompany {
@@ -69,7 +69,7 @@ export class ManifestService {
 
     /** Logout: the catalog of a session that no longer exists is not kept around. */
     public async forget(env: string): Promise<void> {
-        await this.cache.remove(env);
+        await this.cache.forget(env);
     }
 
     public async invalidate(): Promise<void> {
@@ -77,31 +77,31 @@ export class ManifestService {
         await this.cache.remove(session.env);
     }
 
-    /** Every tool response carries the active company; a different one than the catalog was used with drops the cache. */
+    /** Every tool response carries the active company; a different one than the last seen drops the catalog. */
     public async observeCompany(company: ActiveCompany | null): Promise<void> {
         const session: Session = await this.sessions.current();
-        const entry: ManifestEntry | undefined = await this.cache.read(session.env);
-        if (!entry) return;
+        const seen: StoredCompany | undefined = await this.storedCompany(session);
         const id: string | null = company?.id ?? null;
         const name: string | null = company?.name ?? null;
-        if (entry.companyId !== undefined && entry.companyId !== id) {
-            await this.cache.remove(session.env);
-            return;
-        }
-        if (entry.companyId === id && entry.companyName === name) return;
-        await this.cache.write(session.env, { ...entry, companyId: id, companyName: name });
+        if (seen && seen.id !== id) await this.cache.remove(session.env);
+        if (seen?.id === id && seen.name === name) return;
+        await this.cache.writeCompany(session.env, { clientId: session.clientId, id, name });
     }
 
-    /** Last active company seen with this catalog, without network: null when none, undefined when not seen yet. */
+    /** Last active company seen with this login, without network: null when none, undefined when not seen yet. */
     public async activeCompany(): Promise<ActiveCompany | null | undefined> {
         try {
-            const session: Session = await this.sessions.current();
-            const entry: ManifestEntry | undefined = await this.cache.read(session.env);
-            if (!entry || entry.companyId === undefined) return undefined;
-            return entry.companyId === null ? null : { id: entry.companyId, name: entry.companyName ?? entry.companyId };
+            const seen: StoredCompany | undefined = await this.storedCompany(await this.sessions.current());
+            if (!seen) return undefined;
+            return seen.id === null ? null : { id: seen.id, name: seen.name ?? seen.id };
         } catch {
             return undefined;
         }
+    }
+
+    private async storedCompany(session: Session): Promise<StoredCompany | undefined> {
+        const seen: StoredCompany | undefined = await this.cache.readCompany(session.env);
+        return seen?.clientId === session.clientId ? seen : undefined;
     }
 
     private isFresh(entry: ManifestEntry, key: ManifestKey): boolean {

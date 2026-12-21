@@ -83,6 +83,18 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         expect(api.calls.some((call) => call.name === 'cancel_task' || call.name === 'pause_task')).toBe(false);
     });
 
+    it('W10 Ctrl+C com a leitura em curso: aborta a requisição na hora, sem esperar o servidor responder', async () => {
+        await start();
+        const id: string = await startTask('tarefa travada');
+
+        const started: number = Date.now();
+        const run: CliRun = await runCliInterrupted(['tasks', 'get', id, '--watch', '--interval', '1'], env, () => api.hangingCalls() > 0);
+
+        expect(run.code).toBe(130);
+        expect(Date.now() - started).toBeLessThan(10_000);
+        expect(lastJsonLine(run.stderr).error.message).toContain(`zoppy tasks cancel ${id}`);
+    });
+
     it('W4 posição e flag com valores diferentes saem com 2; --interval abaixo de 1 também', async () => {
         await start();
 

@@ -95,12 +95,13 @@ describe('invokeTool', () => {
         });
     });
 
-    it('I4 assume_company por qualquer caminho invalida o catálogo em cache', async () => {
-        const { ctx, state } = fakeContext([ok]);
+    it('I4 assume_company por qualquer caminho invalida o catálogo em cache e grava a empresa assumida', async () => {
+        const assumed: ToolCallResult = { data: { id: 'c-2' }, activeCompany: { id: 'c-2', name: 'Outra Loja' } };
+        const { ctx, state } = fakeContext([assumed]);
 
         await invokeTool(ctx, tool('assume_company', 'live'), { companyId: 'c-2' }, true);
 
         expect(state.invalidated).toBe(1);
-        expect(state.observed).toEqual([]);
+        expect(state.observed).toEqual([{ id: 'c-2', name: 'Outra Loja' }]);
     });
 });

@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { ToolManifestItem } from '../src/api/mcp-client.js';
+import { confirmEffect, ConfirmIo } from '../src/commands/confirm.js';
+import { CliError } from '../src/output/exit-codes.js';
+
+const tool = (effect: string): ToolManifestItem => ({
+    name: 'accept_opportunity',
+    domain: 'cerebro',
+    cliPath: 'brain.opportunities.accept',
+    effect: effect as ToolManifestItem['effect'],
+    description: 'Aceita uma oportunidade.',
+    inputSchema: {}
+});
+
+const io = (interactive: boolean, answer = ''): ConfirmIo & { asked: number } => {
+    const state = { asked: 0, interactive, ask: async (): Promise<string> => ((state.asked += 1), answer) };
+    return state;
+};
+
+const exitCodeOf = async (promise: Promise<void>): Promise<number | undefined> =>
+    promise.then(
+        () => undefined,
+        (error: unknown) => (error as CliError).exitCode
+    );
+
+describe('confirmEffect', () => {
+    it.each(['read', 'draft'] as const)('E20 %s roda direto, sem perguntar e sem --yes', async (effect) => {
+        const terminal = io(true);
+
+        expect(await exitCodeOf(confirmEffect(tool(effect), false, terminal))).toBeUndefined();
+        expect(terminal.asked).toBe(0);
+    });
+
+    it.each(['live', 'irreversible', 'destructive'])(
+        'E21 %s fora de TTY sem --yes sai com 4 (efeito desconhecido também pede)',
+        async (effect) => {
+            expect(await exitCodeOf(confirmEffect(tool(effect), false, io(false)))).toBe(4);
+        }
+    );
+
+    it.each(['y', 'sim', 'S'])('E22 irreversible em TTY confirma com "%s"', async (answer: string) => {
+        expect(await exitCodeOf(confirmEffect(tool('irreversible'), false, io(true, answer)))).toBeUndefined();
+    });
+
+    it.each(['', 'n', 'talvez'])('E23 irreversible em TTY cancela com "%s" (padrão N) e sai com 4', async (answer: string) => {
+        expect(await exitCodeOf(confirmEffect(tool('irreversible'), false, io(true, answer)))).toBe(4);
+    });
+
+    it('E24 --yes dispensa a pergunta mesmo em TTY', async () => {
+        const terminal = io(true);
+
+        expect(await exitCodeOf(confirmEffect(tool('live'), true, terminal))).toBeUndefined();
+        expect(terminal.asked).toBe(0);
+    });
+});

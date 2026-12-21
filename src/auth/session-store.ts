@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { chmod, link, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -119,22 +119,14 @@ export class SessionStore {
             } catch (error) {
                 if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
             }
-            if (await this.isStale(lockPath)) {
-                await rm(lockPath, { force: true });
+            const staleOwner: string | undefined = await staleLockOwner(lockPath);
+            if (staleOwner !== undefined) {
+                await takeOverStaleLock(lockPath, staleOwner);
                 continue;
             }
             if (Date.now() > deadline)
                 throw new CliError('Outra execução do zoppy está renovando a sessão. Tente de novo.', ExitCode.Transient);
             await sleep(50);
-        }
-    }
-
-    private async isStale(lockPath: string): Promise<boolean> {
-        try {
-            const info = await stat(lockPath);
-            return Date.now() - info.mtimeMs > LOCK_STALE_MS;
-        } catch {
-            return false;
         }
     }
 
@@ -171,6 +163,38 @@ export class SessionStore {
 }
 
 /** A lock taken over as stale belongs to someone else now: removing it would let a third process in. */
+/** Owner token of a lock older than LOCK_STALE_MS (its process died holding it); undefined when the lock is fresh or gone. */
+async function staleLockOwner(lockPath: string): Promise<string | undefined> {
+    try {
+        const info = await stat(lockPath);
+        if (Date.now() - info.mtimeMs <= LOCK_STALE_MS) return undefined;
+        return await readFile(lockPath, 'utf8');
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Removes a stale lock without ever deleting a fresh one. Between judging it stale and acting, another process may have
+ * taken it over and written its own lock: the atomic rename moves whatever is there aside, and if that is not the lock
+ * judged stale (different owner) it goes back with `link`, which fails instead of overwriting a lock created meanwhile.
+ */
+export async function takeOverStaleLock(lockPath: string, staleOwner: string): Promise<void> {
+    const aside: string = `${lockPath}.${randomBytes(6).toString('hex')}`;
+    try {
+        await rename(lockPath, aside);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+    }
+    try {
+        const moved: string | undefined = await readFile(aside, 'utf8').catch(() => undefined);
+        if (moved !== staleOwner) await link(aside, lockPath).catch(() => undefined);
+    } finally {
+        await rm(aside, { force: true });
+    }
+}
+
 async function releaseIfOwned(lockPath: string, owner: string): Promise<void> {
     try {
         if ((await readFile(lockPath, 'utf8')) === owner) await rm(lockPath, { force: true });

@@ -35,6 +35,8 @@ zoppy workflows update --id <id> --name "Boas-vindas" --yes
 zoppy segments --help       # comandos do grupo, gerados do catálogo
 ```
 
+Tool cuja única entrada obrigatória é um texto também aceita o valor na posição: `zoppy tasks get <taskId>` é o mesmo que `zoppy tasks get --task-id <taskId>`. Propriedade chamada `no...` (que o terminal leria como negação de outra flag) ou com nome de flag global fica só no `--arg`.
+
 Tool nova publicada na Zoppy aparece como comando sem atualizar a CLI. O catálogo fica em cache em `~/.cache/zoppy/manifest.json` (ou `$XDG_CACHE_HOME/zoppy`, ou `$ZOPPY_CACHE_DIR`) por até 1 hora. Ele é relido quando muda o login, o escopo, a empresa ativa ou a versão da CLI, quando o comando digitado não está no cache e quando o servidor diz que a tool não existe. Para forçar a releitura, use `zoppy tools list --refresh`.
 
 ### Empresa ativa (operador Zoppy)
@@ -48,16 +50,42 @@ Só para a persona GLOBAL. Assumir uma empresa tem efeito real, então segue a m
 
 O ambiente é a produção da Zoppy. O `login` descobre o servidor de autorização pelo MCP.
 
+### Tarefas do Copiloto
+
+```sh
+zoppy tasks start --kind analyst --brief "Como foram as vendas do mês?"
+zoppy tasks get <taskId> --watch            # progresso no stderr, resultado final no stdout
+zoppy tasks get <taskId> --watch --interval 5
+zoppy tasks pause <taskId>
+zoppy tasks cancel <taskId>
+```
+
+O pedido vai em `--brief` (o nome do campo no catálogo). `--watch` relê a tarefa a cada `--interval` segundos (padrão 3, mínimo 1) e escreve uma linha no stderr a cada mudança de status ou de passo. Concluída, sai com 0. Se falhar, for cancelada ou pausada, o estado final vai para o stdout e a CLI sai com 1, com o motivo no erro. Ctrl+C só para de acompanhar (saída 130): a tarefa continua, e a mensagem diz como pausar ou cancelar.
+
+Tools assíncronas (gerar campanha, prévia de segmento) respondem "processando" com uma diretiva `poll`. A CLI segue a diretiva até o resultado, com o progresso no stderr, e devolve só o resultado. Ctrl+C deixa o trabalho rodando e mostra o `zoppy call poll ...` para buscar o resultado depois.
+
+### Importar planilha
+
+```sh
+zoppy imports upload ./clientes.csv --json
+```
+
+Pede o ticket de envio (`request_upload_url`), confere formato (CSV ou XLSX) e tamanho antes de gastar o ticket, envia o arquivo e espera a análise. A saída é o mapeamento de colunas para revisar (`get_import_mapping`), com o `draftId` do rascunho. O ticket não aparece na saída.
+
 ### Saída
 
 - Em terminal, saída legível. Fora de terminal (pipe, agente, CI) ou com `--json`, JSON puro no stdout.
 - stdout só leva dados; progresso, avisos e erros vão para o stderr (em JSON quando a saída é JSON).
+- `--fields task.status,task.summary`: só esses caminhos dos dados (com ponto para descer; numa lista, vale para cada item). Sem `--fields`, a saída é o envelope `{ data, activeCompany }`.
+- `--quiet`: sem progresso no stderr; erros continuam saindo.
+- `--verbose`: cada requisição HTTP no stderr (método, URL, cabeçalhos, corpo, status e tempo). Bearer, refresh token, ticket de upload, código e verifier do OAuth aparecem como `[redacted]`; do arquivo enviado, só o nome e o tamanho.
+- As opções globais valem antes ou depois do comando.
 
 ### Confirmação
 
 Tools `read` e `draft` executam direto. Tools `live`, `irreversible` ou de efeito que esta versão não conhece pedem confirmação `[y/N]` no terminal ou `--yes` fora dele.
 
-Algumas tools só sabem o efeito na hora (editar um workflow ativo é `live`, editar um rascunho não). Nesse caso o servidor pede confirmação, e a CLI mostra o resumo e o impacto que ele mandou e pergunta no terminal. Fora do terminal, sai com 4 sem `--yes`. Confirmado, a CLI repete a chamada com o identificador da confirmação, sem flag de token para você preencher. Se o alvo mudou entre a confirmação e a execução, nada é alterado e a CLI sai com 6.
+No terminal, a pergunta mostra a empresa ativa (a última vista pela CLI). Algumas tools só sabem o efeito na hora (editar um workflow ativo é `live`, editar um rascunho não). Nesse caso o servidor pede confirmação, e a CLI mostra o resumo e o impacto que ele mandou e pergunta no terminal, mesmo depois do sim ao efeito estático. Com `--yes`, o resumo vai para o stderr. Fora do terminal, sai com 4 sem `--yes`. Confirmado, a CLI repete a chamada com o identificador da confirmação, sem flag de token para você preencher. Se o alvo mudou entre a confirmação e a execução, nada é alterado e a CLI sai com 6.
 
 ### Códigos de saída
 
@@ -65,12 +93,13 @@ Algumas tools só sabem o efeito na hora (editar um workflow ativo é `live`, ed
 | ------ | -------------------------------------------------- |
 | 0      | sucesso                                            |
 | 1      | erro genérico                                      |
-| 2      | argumento ou schema inválido (400/422)             |
+| 2      | argumento ou schema inválido (400/413/422)         |
 | 3      | não autenticado ou sessão expirada (401)           |
 | 4      | sem permissão (403) ou confirmação `--yes` ausente |
 | 5      | não encontrado (404)                               |
 | 6      | conflito (409)                                     |
 | 7      | erro transitório ou de rede (429/5xx)              |
+| 130    | Ctrl+C no `--watch` ou na espera do `poll`         |
 
 ### Sessão
 

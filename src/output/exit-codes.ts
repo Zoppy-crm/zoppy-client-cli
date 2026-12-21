@@ -6,7 +6,9 @@ export enum ExitCode {
     Forbidden = 4,
     NotFound = 5,
     Conflict = 6,
-    Transient = 7
+    Transient = 7,
+    /** Ctrl+C on a command that follows work on the server (`--watch`, poll): the work goes on there. */
+    Interrupted = 130
 }
 
 export class CliError extends Error {
@@ -21,7 +23,7 @@ export class CliError extends Error {
 }
 
 export function exitCodeForStatus(status: number): ExitCode {
-    if (status === 400 || status === 422) return ExitCode.InvalidArgument;
+    if (status === 400 || status === 413 || status === 422) return ExitCode.InvalidArgument;
     if (status === 401) return ExitCode.Unauthenticated;
     if (status === 403) return ExitCode.Forbidden;
     if (status === 404) return ExitCode.NotFound;

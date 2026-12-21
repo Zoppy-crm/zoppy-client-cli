@@ -10,8 +10,19 @@ export interface SchemaFlag {
 
 type JsonSchema = Record<string, unknown>;
 
-/** Flags every generated command already owns, plus the global ones; a property with one of these names stays reachable by --arg. */
-export const RESERVED_FLAGS: ReadonlySet<string> = new Set(['input', 'arg', 'yes', 'json', 'env', 'help', 'version']);
+/** Flags every generated command already owns, plus the global ones; a property with one of these names stays reachable by --arg (as does a `no*` property). */
+export const RESERVED_FLAGS: ReadonlySet<string> = new Set([
+    'input',
+    'arg',
+    'yes',
+    'json',
+    'env',
+    'fields',
+    'quiet',
+    'verbose',
+    'help',
+    'version'
+]);
 
 /**
  * One flag per top-level property of the tool's input schema: `segmentId` becomes `--segment-id`, typed by the schema
@@ -26,12 +37,17 @@ export function flagsForSchema(schema: JsonSchema | undefined): SchemaFlag[] {
     const flags: SchemaFlag[] = [];
     for (const [property, raw] of Object.entries(properties as Record<string, unknown>)) {
         const name: string = flagName(property);
-        if (!/^[a-z][a-z0-9-]*$/.test(name) || taken.has(name)) continue;
+        if (!/^[a-z][a-z0-9-]*$/.test(name) || isNegation(name) || taken.has(name)) continue;
         taken.add(name);
         const option: Option = buildOption(name, (raw ?? {}) as JsonSchema, required.has(property));
         flags.push({ property, attribute: option.attributeName(), option });
     }
     return flags;
+}
+
+/** commander reads `--no-x` as the negation of `--x`; such a property would not land under its own name. */
+function isNegation(name: string): boolean {
+    return name === 'no' || name.startsWith('no-');
 }
 
 export function flagName(property: string): string {

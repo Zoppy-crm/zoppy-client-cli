@@ -26,6 +26,21 @@ export function runCli(args: string[], env: NodeJS.ProcessEnv, stdin?: string): 
     return collect(child, stdin);
 }
 
+/** Runs the CLI and sends it SIGINT (Ctrl+C) once its stderr matches `pattern`. */
+export function runCliInterrupted(args: string[], env: NodeJS.ProcessEnv, pattern: RegExp): Promise<CliRun> {
+    const child: ChildProcess = spawn(process.execPath, [CLI_PATH, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let buffer = '';
+    let sent = false;
+    child.stderr?.on('data', (chunk: Buffer) => {
+        buffer += chunk.toString();
+        if (!sent && pattern.test(buffer)) {
+            sent = true;
+            child.kill('SIGINT');
+        }
+    });
+    return collect(child);
+}
+
 /** Starts `zoppy login` and plays the browser: follows the printed authorize URL back to the loopback callback. */
 export async function loginThroughBrowser(env: NodeJS.ProcessEnv, extraArgs: string[] = []): Promise<CliRun & { authorizeUrl: string }> {
     const child: ChildProcess = spawn(process.execPath, [CLI_PATH, 'login', ...extraArgs], { env, stdio: ['pipe', 'pipe', 'pipe'] });

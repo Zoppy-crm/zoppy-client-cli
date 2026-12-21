@@ -6,6 +6,11 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { ManifestCache, ManifestEntry, ManifestKey } from './manifest-cache.js';
 
 /** A cached catalog older than this is refetched even when nothing else changed. */
+export interface ActiveCompany {
+    id: string;
+    name: string;
+}
+
 export const MANIFEST_TTL_MS: number = 60 * 60 * 1000;
 
 /** Server-side confirmation handle: the CLI fills it on its own, it is never a flag or a schema field for the user. */
@@ -73,15 +78,30 @@ export class ManifestService {
     }
 
     /** Every tool response carries the active company; a different one than the catalog was used with drops the cache. */
-    public async observeCompany(companyId: string | null): Promise<void> {
+    public async observeCompany(company: ActiveCompany | null): Promise<void> {
         const session: Session = await this.sessions.current();
         const entry: ManifestEntry | undefined = await this.cache.read(session.env);
-        if (!entry || entry.companyId === companyId) return;
-        if (entry.companyId === undefined) {
-            await this.cache.write(session.env, { ...entry, companyId });
+        if (!entry) return;
+        const id: string | null = company?.id ?? null;
+        const name: string | null = company?.name ?? null;
+        if (entry.companyId !== undefined && entry.companyId !== id) {
+            await this.cache.remove(session.env);
             return;
         }
-        await this.cache.remove(session.env);
+        if (entry.companyId === id && entry.companyName === name) return;
+        await this.cache.write(session.env, { ...entry, companyId: id, companyName: name });
+    }
+
+    /** Last active company seen with this catalog, without network: null when none, undefined when not seen yet. */
+    public async activeCompany(): Promise<ActiveCompany | null | undefined> {
+        try {
+            const session: Session = await this.sessions.current();
+            const entry: ManifestEntry | undefined = await this.cache.read(session.env);
+            if (!entry || entry.companyId === undefined) return undefined;
+            return entry.companyId === null ? null : { id: entry.companyId, name: entry.companyName ?? entry.companyId };
+        } catch {
+            return undefined;
+        }
     }
 
     private isFresh(entry: ManifestEntry, key: ManifestKey): boolean {

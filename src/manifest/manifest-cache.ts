@@ -17,6 +17,8 @@ export interface ManifestEntry {
     fetchedAt: number;
     /** Active company seen in tool responses since the fetch; undefined until the first call answers. */
     companyId?: string | null;
+    /** Name of that company, shown in confirmation prompts. */
+    companyName?: string | null;
     tools: ToolManifestItem[];
 }
 

@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { ConfirmationRequiredError, ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
+import { ConfirmIo } from '../src/commands/confirm.js';
+import { CommandContext } from '../src/commands/context.js';
+import { invokeTool } from '../src/commands/invoke.js';
+import { CliError } from '../src/output/exit-codes.js';
+
+const tool = (name: string, effect: ToolManifestItem['effect']): ToolManifestItem => ({
+    name,
+    domain: 'testes',
+    cliPath: `testes.${name}`,
+    effect,
+    description: 'Ferramenta de teste.',
+    inputSchema: {}
+});
+
+const challenge = (confirmationId: string): ConfirmationRequiredError =>
+    new ConfirmationRequiredError(
+        { confirmationId, summary: 'Editar o modelo em uso "Boas-vindas".', impact: 'Muda as próximas mensagens.', effect: 'live' },
+        { errorType: 'CONFIRMATION_REQUIRED', details: { confirmationId } }
+    );
+
+interface FakeState {
+    calls: Array<string | undefined>;
+    invalidated: number;
+    observed: unknown[];
+}
+
+/** Context whose server answers each call with the next item of `answers` (a result or an error to throw). */
+function fakeContext(answers: Array<ToolCallResult | Error>): { ctx: CommandContext; state: FakeState } {
+    const state: FakeState = { calls: [], invalidated: 0, observed: [] };
+    const ctx = {
+        output: { json: true, quiet: true },
+        mcp: {
+            callTool: async (_name: string, _args: unknown, confirmationId?: string): Promise<ToolCallResult> => {
+                state.calls.push(confirmationId);
+                const next = answers.shift();
+                if (next instanceof Error) throw next;
+                return next as ToolCallResult;
+            }
+        },
+        manifest: {
+            activeCompany: async () => ({ id: 'c-1', name: 'Loja Exemplo' }),
+            observeCompany: async (company: unknown) => void state.observed.push(company),
+            invalidate: async () => void (state.invalidated += 1)
+        }
+    } as unknown as CommandContext;
+    return { ctx, state };
+}
+
+const terminal = (answer: string): ConfirmIo & { questions: string[] } => {
+    const questions: string[] = [];
+    return { interactive: true, questions, ask: async (question: string) => (questions.push(question), answer) };
+};
+
+const ok: ToolCallResult = { data: { ok: true }, activeCompany: { id: 'c-1', name: 'Loja Exemplo' } };
+
+describe('invokeTool', () => {
+    it('I1 no terminal, depois do sim ao efeito estático, o desafio do servidor é perguntado com resumo, impacto e empresa', async () => {
+        const { ctx, state } = fakeContext([challenge('conf-1'), ok]);
+        const io = terminal('s');
+
+        await invokeTool(ctx, tool('accept_opportunity', 'live'), {}, false, io);
+
+        expect(io.questions).toHaveLength(2);
+        expect(io.questions[0]).toContain('Empresa ativa: Loja Exemplo (c-1)');
+        expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+        expect(io.questions[1]).toContain('Muda as próximas mensagens.');
+        expect(io.questions[1]).toContain('Empresa ativa: Loja Exemplo (c-1)');
+        expect(state.calls).toEqual([undefined, 'conf-1']);
+    });
+
+    it('I2 não ao desafio do servidor cancela com 4 sem repetir a chamada', async () => {
+        const { ctx, state } = fakeContext([challenge('conf-1'), ok]);
+        let answers = 0;
+        const io: ConfirmIo = { interactive: true, ask: async () => (++answers === 1 ? 's' : 'n') };
+
+        const error = await invokeTool(ctx, tool('accept_opportunity', 'live'), {}, false, io).catch((e: unknown) => e);
+
+        expect((error as CliError).exitCode).toBe(4);
+        expect(state.calls).toEqual([undefined]);
+    });
+
+    it('I3 alvo mudou (novo desafio): exit 6 sem o confirmationId novo nos detalhes', async () => {
+        const { ctx } = fakeContext([challenge('conf-1'), challenge('conf-2')]);
+
+        const error = (await invokeTool(ctx, tool('accept_opportunity', 'live'), {}, true).catch((e: unknown) => e)) as CliError;
+
+        expect(error.exitCode).toBe(6);
+        expect(JSON.stringify(error.details)).not.toContain('conf-');
+        expect(error.details).toEqual({
+            summary: 'Editar o modelo em uso "Boas-vindas".',
+            impact: 'Muda as próximas mensagens.',
+            effect: 'live'
+        });
+    });
+
+    it('I4 assume_company por qualquer caminho invalida o catálogo em cache', async () => {
+        const { ctx, state } = fakeContext([ok]);
+
+        await invokeTool(ctx, tool('assume_company', 'live'), { companyId: 'c-2' }, true);
+
+        expect(state.invalidated).toBe(1);
+        expect(state.observed).toEqual([]);
+    });
+});

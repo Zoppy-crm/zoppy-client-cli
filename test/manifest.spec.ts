@@ -61,10 +61,11 @@ describe('ManifestService', () => {
 
     it('M3 a empresa ativa vista nas respostas fica gravada; outra empresa derruba o cache', async () => {
         await service.tools();
-        await service.observeCompany('c-1');
-        await service.observeCompany('c-1');
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await service.tools();
-        await service.observeCompany('c-2');
+        expect(await service.activeCompany()).toEqual({ id: 'c-1', name: 'Loja Um' });
+        await service.observeCompany({ id: 'c-2', name: 'Loja Dois' });
         await service.tools();
 
         expect(fetches).toBe(2);

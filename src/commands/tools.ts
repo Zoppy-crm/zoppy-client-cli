@@ -2,6 +2,7 @@ import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
+import { followPoll, GET_TASK, taskFailure, watchTask } from './follow.js';
 import { invokeTool } from './invoke.js';
 
 export async function toolsListCommand(ctx: CommandContext, options: { domain?: string; refresh?: boolean }): Promise<void> {
@@ -55,13 +56,28 @@ export async function callCommand(
     await runToolCommand(ctx, await ctx.manifest.find(name), args, options.yes === true);
 }
 
-/** `call` and the commands generated from cliPath share the same path to the server and the same output. */
+/**
+ * `call` and the commands generated from cliPath share the same path to the server and the same output. A `poll`
+ * directive is followed until the result is there; `tasks get --watch` follows the task until it ends.
+ */
 export async function runToolCommand(
     ctx: CommandContext,
     tool: ToolManifestItem,
     args: Record<string, unknown>,
-    yes: boolean
+    yes: boolean,
+    extra: Record<string, unknown> = {}
 ): Promise<void> {
-    const result: ToolCallResult = await invokeTool(ctx, tool, args, yes);
-    printData(result, ctx.output, () => renderValue(result.data));
+    if (tool.name === GET_TASK && extra.watch === true) {
+        const { result, task } = await watchTask(ctx, tool, args, Number(extra.interval));
+        printResult(ctx, result);
+        const failure: Error | undefined = taskFailure(task);
+        if (failure) throw failure;
+        return;
+    }
+    printResult(ctx, await followPoll(ctx, await invokeTool(ctx, tool, args, yes)));
+}
+
+/** The envelope (data + active company) by default; with --fields, only the chosen paths of the data. */
+export function printResult(ctx: CommandContext, result: ToolCallResult): void {
+    printData(ctx.output.fields ? result.data : result, ctx.output, () => renderValue(result.data));
 }

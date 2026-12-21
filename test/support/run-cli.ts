@@ -14,6 +14,7 @@ export function cliEnv(configDir: string, api: { url: string; resource: string }
         PATH: process.env.PATH,
         HOME: configDir,
         ZOPPY_CONFIG_DIR: configDir,
+        ZOPPY_CACHE_DIR: `${configDir}/cache`,
         ZOPPY_API_URL: api.url,
         ZOPPY_MCP_RESOURCE: api.resource,
         ZOPPY_NO_BROWSER: '1'

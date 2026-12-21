@@ -1,12 +1,14 @@
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
-import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
-import { confirmEffect } from './confirm.js';
 import { CommandContext } from './context.js';
+import { invokeTool } from './invoke.js';
 
-export async function toolsListCommand(ctx: CommandContext, domain: string | undefined): Promise<void> {
-    const tools: ToolManifestItem[] = (await ctx.mcp.listTools()).filter((tool: ToolManifestItem) => !domain || tool.domain === domain);
+export async function toolsListCommand(ctx: CommandContext, options: { domain?: string; refresh?: boolean }): Promise<void> {
+    const domain: string | undefined = options.domain;
+    const tools: ToolManifestItem[] = (await ctx.manifest.tools({ refresh: options.refresh === true })).filter(
+        (tool: ToolManifestItem) => !domain || tool.domain === domain
+    );
     const view: Array<Pick<ToolManifestItem, 'name' | 'domain' | 'cliPath' | 'effect' | 'description'>> = tools.map(
         (tool: ToolManifestItem) => ({
             name: tool.name,
@@ -30,7 +32,7 @@ export async function toolsListCommand(ctx: CommandContext, domain: string | und
 }
 
 export async function schemaCommand(ctx: CommandContext, name: string): Promise<void> {
-    const tool: ToolManifestItem = findTool(await ctx.mcp.listTools(), name);
+    const tool: ToolManifestItem = await ctx.manifest.find(name);
     const view: Record<string, unknown> = {
         name: tool.name,
         domain: tool.domain,
@@ -50,18 +52,16 @@ export async function callCommand(
     options: { input?: string; arg: string[]; yes?: boolean }
 ): Promise<void> {
     const args: Record<string, unknown> = await buildArguments(options.input, options.arg);
-    const tool: ToolManifestItem = findTool(await ctx.mcp.listTools(), name);
-    await confirmEffect(tool, options.yes === true);
-    const result: ToolCallResult = await ctx.mcp.callTool(name, args);
-    printData(result, ctx.output, () => renderValue(result.data));
+    await runToolCommand(ctx, await ctx.manifest.find(name), args, options.yes === true);
 }
 
-function findTool(tools: ToolManifestItem[], name: string): ToolManifestItem {
-    const tool: ToolManifestItem | undefined = tools.find((item: ToolManifestItem) => item.name === name);
-    if (!tool)
-        throw new CliError(
-            `Tool "${name}" não existe ou não está disponível para esta sessão. Veja "zoppy tools list".`,
-            ExitCode.NotFound
-        );
-    return tool;
+/** `call` and the commands generated from cliPath share the same path to the server and the same output. */
+export async function runToolCommand(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    args: Record<string, unknown>,
+    yes: boolean
+): Promise<void> {
+    const result: ToolCallResult = await invokeTool(ctx, tool, args, yes);
+    printData(result, ctx.output, () => renderValue(result.data));
 }

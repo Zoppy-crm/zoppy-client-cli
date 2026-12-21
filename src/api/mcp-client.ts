@@ -1,5 +1,6 @@
 import { SessionManager } from '../auth/session-manager.js';
 import { Session } from '../auth/session-store.js';
+import { CliError, ExitCode } from '../output/exit-codes.js';
 import { failFromResponse, HttpResponse, request } from './http.js';
 
 export type ToolEffect = 'read' | 'draft' | 'live' | 'irreversible';
@@ -25,6 +26,27 @@ export interface ToolCallResult {
     poll?: { tool: string; arguments: Record<string, unknown> };
 }
 
+/** What the server sends with 409 CONFIRMATION_REQUIRED: repeating the same call with this id executes it. */
+export interface ConfirmationChallenge {
+    confirmationId: string;
+    summary?: string;
+    impact?: string;
+    effect?: string;
+    expiresAt?: string;
+}
+
+const CONFIRMATION_REQUIRED = 'CONFIRMATION_REQUIRED';
+
+export class ConfirmationRequiredError extends CliError {
+    public constructor(
+        public readonly challenge: ConfirmationChallenge,
+        body: unknown
+    ) {
+        super('Esta ação precisa de confirmação explícita.', ExitCode.Forbidden, body);
+        this.name = 'ConfirmationRequiredError';
+    }
+}
+
 /** Tool calls run outside the session lock and some (metrics, AI drafts) take a while on the server. */
 const TOOL_CALL_TIMEOUT_MS = 120_000;
 
@@ -37,9 +59,14 @@ export class McpClient {
         return response.body as ToolManifestItem[];
     }
 
-    public async callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult> {
+    public async callTool(name: string, args: Record<string, unknown>, confirmationId?: string): Promise<ToolCallResult> {
         const path: string = `/api/mcp/tools/${encodeURIComponent(name)}`;
-        const response: HttpResponse = await this.authorized('POST', path, { arguments: args }, TOOL_CALL_TIMEOUT_MS);
+        const body: Record<string, unknown> = confirmationId ? { arguments: args, confirmationId } : { arguments: args };
+        const response: HttpResponse = await this.authorized('POST', path, body, TOOL_CALL_TIMEOUT_MS);
+        if (response.status === 409) {
+            const challenge: ConfirmationChallenge | undefined = challengeOf(response.body);
+            if (challenge) throw new ConfirmationRequiredError(challenge, response.body);
+        }
         if (response.status !== 200) failFromResponse(response, `Falha ao chamar ${name}`);
         return response.body as ToolCallResult;
     }
@@ -61,4 +88,19 @@ export class McpClient {
             timeoutMs: call.timeoutMs
         });
     }
+}
+
+function challengeOf(body: unknown): ConfirmationChallenge | undefined {
+    const record: Record<string, unknown> = (body ?? {}) as Record<string, unknown>;
+    if (record.errorType !== CONFIRMATION_REQUIRED) return undefined;
+    const details: Record<string, unknown> = (record.details ?? {}) as Record<string, unknown>;
+    if (typeof details.confirmationId !== 'string' || details.confirmationId.length === 0) return undefined;
+    const text = (value: unknown): string | undefined => (typeof value === 'string' && value.length > 0 ? value : undefined);
+    return {
+        confirmationId: details.confirmationId,
+        summary: text(details.summary),
+        impact: text(details.impact),
+        effect: text(details.effect),
+        expiresAt: text(details.expiresAt)
+    };
 }

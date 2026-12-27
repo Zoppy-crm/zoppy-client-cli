@@ -86,7 +86,7 @@ zoppy company list --search loja
 zoppy company use <companyId> --yes
 ```
 
-Só para a persona GLOBAL. Assumir uma empresa tem efeito real, então segue a mesma regra de confirmação: pergunta no terminal e exige `--yes` fora dele. Depois da troca, o catálogo é relido para a empresa nova.
+Só para a persona GLOBAL. Assumir uma empresa tem efeito real, então segue a mesma regra de confirmação: pergunta no terminal e exige `--yes` fora dele. Depois da troca, o catálogo é relido para a empresa nova; se o cache não puder ser gravado, vale o aviso descrito acima.
 
 O ambiente é a produção da Zoppy. O `login` descobre o servidor de autorização pelo MCP.
 

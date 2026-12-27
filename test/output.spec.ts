@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFields, projectFields } from '../src/output/output.js';
+import { parseFields, printInfo, printProgress, projectFields } from '../src/output/output.js';
 import { redactErrorDetails, redactHeaders, redactUrl, redactValue } from '../src/output/redact.js';
 
 describe('projectFields (--fields)', () => {
@@ -72,6 +72,22 @@ describe('redação do --verbose', () => {
         expect(redactErrorDetails([{ code: 'forbidden', access_token: 'a', note: 'Bearer xyz', confirmationId: 'conf-1' }])).toEqual([
             { code: 'forbidden', access_token: '[redacted]', note: 'Bearer [redacted]', confirmationId: '[redacted]' }
         ]);
+    });
+
+    it.each([
+        ['bearer minúsculo', 'recusado: bearer abc.def', 'recusado: bearer [redacted]'],
+        ['ticket de upload', 'use TICKET q7Zt1Xw0b2Kc9Lm4Np8Rs5Vd', 'use TICKET [redacted]'],
+        ['cabeçalho sem esquema', 'authorization=abc123', 'authorization=[redacted]'],
+        ['ticket médio não é credencial', 'Ticket médio de R$ 120 e ticket alto', 'Ticket médio de R$ 120 e ticket alto']
+    ])('R6 aviso e progresso mascaram só credencial: %s', (_case: string, message: string, shown: string) => {
+        const written: string[] = [];
+        const stderr = { write: (text: string) => written.push(text) } as unknown as NodeJS.WritableStream;
+        const streams = { stdout: stderr, stderr };
+
+        printInfo(message, streams);
+        printProgress(message, { json: false }, streams);
+
+        expect(written).toEqual([`${shown}\n`, `${shown}\n`]);
     });
 
     it('R3 query string com code ou token é mascarada', () => {

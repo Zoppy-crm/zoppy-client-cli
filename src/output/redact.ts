@@ -6,6 +6,9 @@ const REDACTED = '[redacted]';
  */
 const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
 const ERROR_SECRET_KEY = /token|secret|password|ticket|verifier|authorization|curl|confirmationid/i;
+const AUTHORIZATION_HEADER = /\b(authorization["']?\s*[:=]\s*["']?(?:[\w-]+\s+)?)[^\s"']+/gi;
+const BEARER_CREDENTIAL = /\b(bearer)\s+[^\s"']+/gi;
+const UPLOAD_TICKET = /\b(ticket)\s+[\w-]{20,}/gi;
 
 /** `Authorization: Bearer x` / `Ticket x` keep the scheme so the log still says which credential went out. */
 export function redactHeaders(headers: Record<string, string>): Record<string, string> {
@@ -36,7 +39,10 @@ export function redactErrorDetails(details: unknown): unknown {
 }
 
 export function redactText(text: string): string {
-    return text.replace(/\b(Bearer|Ticket)\s+\S+/g, `$1 ${REDACTED}`);
+    return text
+        .replace(AUTHORIZATION_HEADER, `$1${REDACTED}`)
+        .replace(BEARER_CREDENTIAL, `$1 ${REDACTED}`)
+        .replace(UPLOAD_TICKET, `$1 ${REDACTED}`);
 }
 
 /** Query strings carry `code`/`state` on the OAuth redirect and could carry a token; same rule as bodies. */

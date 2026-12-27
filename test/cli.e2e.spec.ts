@@ -318,15 +318,18 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(lastErrorOf(run).message).not.toMatch(/^error:/);
     });
 
-    it('E43 credencial digitada num argumento inválido não volta no erro', async () => {
-        await loginThroughBrowser(env);
+    it.each(['Bearer', 'bearer', 'ticket'])(
+        'E43 credencial digitada num argumento inválido não volta no erro: %s',
+        async (scheme: string) => {
+            await loginThroughBrowser(env);
 
-        const run = await runCli(['call', 'list', '--arg', 'Authorization: Bearer exemplo-secreto'], env);
+            const run = await runCli(['call', 'list', '--arg', `Authorization: ${scheme} exemplo-secreto`], env);
 
-        expect(run.code).toBe(2);
-        expect(run.stderr).toContain('Bearer [redacted]');
-        expect(run.stderr).not.toContain('exemplo-secreto');
-    });
+            expect(run.code).toBe(2);
+            expect(run.stderr).toContain(`${scheme} [redacted]`);
+            expect(run.stderr).not.toContain('exemplo-secreto');
+        }
+    );
 
     it('E40 --help e --version continuam em texto puro com exit 0 em modo JSON', async () => {
         const help = await runCli(['--json', 'call', '--help'], env);
@@ -334,7 +337,36 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
 
         expect([help.code, version.code]).toEqual([0, 0]);
         expect(help.stdout).toContain('Usage: zoppy call');
+        expect(version.stdout).toMatch(/^\d+\.\d+\.\d+\S*\n$/);
         expect([help.stderr, version.stderr]).toEqual(['', '']);
+    });
+});
+
+describe('zoppy com servidor que recusa a revogação', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let env: NodeJS.ProcessEnv;
+
+    beforeEach(async () => {
+        api = await startFakeZoppyApi({ revocationFailure: 'recusado para bearer exemplo-secreto' });
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-revoke-'));
+        env = cliEnv(dir, api);
+    });
+
+    afterEach(async () => {
+        await api.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('E44 aviso de revogação recusada mascara a credencial e o resultado diz que não revogou', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['logout'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout)).toMatchObject({ loggedOut: true, revoked: false });
+        expect(run.stderr).toContain('bearer [redacted]');
+        expect(run.stderr).not.toContain('exemplo-secreto');
     });
 });
 

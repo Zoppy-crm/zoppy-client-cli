@@ -88,5 +88,6 @@ describe('imports upload: fim da análise da planilha', () => {
         expect(error.exitCode).toBe(8);
         expect(JSON.parse(stdout).data).toEqual(STILL_WRITING);
         expect(api.calls.map((call) => call.name)).toEqual(['request_upload_url']);
+        expect(api.uploads).toEqual([]);
     });
 });

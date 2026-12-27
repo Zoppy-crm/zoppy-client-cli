@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
-import { cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
+import { cliEnv, loginThroughBrowser, runCli, runCliInterrupted } from './support/run-cli.js';
 
 describe('zoppy: comandos gerados do manifesto, cache e confirmação do servidor (sem TTY)', () => {
     let api: FakeZoppyApi;
@@ -184,19 +184,29 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(JSON.parse(whoami.stdout).activeCompany.name).toBe('Outra Loja');
     });
 
-    it('T13 troca de empresa ainda em andamento: mostra a resposta, sai com 8 e esquece a empresa guardada', async () => {
-        await start({ persona: 'GLOBAL', slowTools: ['assume_company'] });
-        await runCli(['whoami'], env);
-        const stored = async (): Promise<unknown[]> =>
-            Object.values(JSON.parse(await readFile(join(dir, 'cache', 'manifest.json'), 'utf8')).companies ?? {});
+    it.each<[string, 'slowTools' | 'hangingTools', number | null]>([
+        ['T13 troca de empresa ainda em andamento: mostra a resposta e sai com 8', 'slowTools', 8],
+        ['T14 Ctrl+C durante a troca de empresa: encerra', 'hangingTools', null]
+    ])('%s, sem catálogo nem empresa anterior guardados', async (_name, behavior, code) => {
+        const affected: string[] = [];
+        await start({ persona: 'GLOBAL', [behavior]: affected });
+        await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000001', '--yes'], env);
+        await runCli(['tools', 'list'], env);
+        const stored = async (): Promise<{ entries: object; companies?: Record<string, { name: string }> }> =>
+            JSON.parse(await readFile(join(dir, 'cache', 'manifest.json'), 'utf8'));
         const before = await stored();
+        affected.push('assume_company');
 
-        const run = await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'], env);
+        const args = ['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'];
+        const run = code === null ? await runCliInterrupted(args, env, () => api.hangingCalls() > 0) : await runCli(args, env);
+        const after = await stored();
 
-        expect(before).toHaveLength(1);
-        expect(run.code).toBe(8);
-        expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
-        expect(await stored()).toEqual([]);
+        expect(Object.values(before.companies ?? {}).map((company) => company.name)).toEqual(['Loja Exemplo']);
+        expect(Object.keys(before.entries)).toHaveLength(1);
+        if (code !== null) expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
+        expect(run.code).toBe(code ?? -1);
+        expect(after.companies ?? {}).toEqual({});
+        expect(after.entries).toEqual({});
     });
 
     it('T12 troca de empresa com o cache somente leitura: avisa e a ação seguinte vale para a empresa nova', async () => {

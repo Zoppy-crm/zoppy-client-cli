@@ -8,6 +8,14 @@ import { pendingWrite } from './pending.js';
 
 const TOOL_NOT_FOUND = 'MCP_TOOL_NOT_FOUND';
 
+const REFUSALS: readonly ExitCode[] = [
+    ExitCode.InvalidArgument,
+    ExitCode.Unauthenticated,
+    ExitCode.Forbidden,
+    ExitCode.NotFound,
+    ExitCode.Conflict
+];
+
 export const ASSUME_COMPANY = 'assume_company';
 
 export async function invokeTool(
@@ -22,7 +30,7 @@ export async function invokeTool(
     await confirmEffect(tool, yes, io, company);
     let required: ConfirmationRequiredError;
     try {
-        return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
+        return await observed(ctx, tool, company, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
     } catch (error) {
         if (!(error instanceof ConfirmationRequiredError)) throw error;
         required = error;
@@ -30,7 +38,7 @@ export async function invokeTool(
     if (yes) printProgress(`Confirmado com --yes: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else await confirmChallenge(tool, required.challenge, io, company);
     try {
-        return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, required.challenge.confirmationId, signal));
+        return await observed(ctx, tool, company, () => ctx.mcp.callTool(tool.name, args, required.challenge.confirmationId, signal));
     } catch (error) {
         if (!(error instanceof ConfirmationRequiredError)) throw error;
         const { summary, impact, effect } = error.challenge;
@@ -42,18 +50,20 @@ export async function invokeTool(
     }
 }
 
-async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+async function observed(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    company: ActiveCompany | null | undefined,
+    call: () => Promise<ToolCallResult>
+): Promise<ToolCallResult> {
+    const switching: boolean = tool.name === ASSUME_COMPANY;
+    if (switching) await ctx.manifest.forgetCurrent();
     try {
         const result: ToolCallResult = await call();
-        if (tool.name === ASSUME_COMPANY && pendingWrite(tool, result)) {
-            await ctx.manifest.forgetCurrent();
-            return result;
-        }
-        if (tool.name === ASSUME_COMPANY) await ctx.manifest.invalidate();
-        await ctx.manifest.observeCompany(result.activeCompany ?? null);
+        if (!switching || !pendingWrite(tool, result)) await ctx.manifest.observeCompany(result.activeCompany ?? null);
         return result;
     } catch (error) {
-        if (tool.name === ASSUME_COMPANY && isUncertain(error)) await ctx.manifest.forgetCurrent();
+        if (switching && company !== undefined && isRefusal(error)) await ctx.manifest.observeCompany(company);
         if (error instanceof CliError && (error.details as { errorType?: unknown } | undefined)?.errorType === TOOL_NOT_FOUND) {
             await ctx.manifest.invalidate();
         }
@@ -61,6 +71,6 @@ async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () =>
     }
 }
 
-function isUncertain(error: unknown): boolean {
-    return error instanceof CliError && (error.exitCode === ExitCode.Transient || error.exitCode === ExitCode.Interrupted);
+function isRefusal(error: unknown): boolean {
+    return error instanceof CliError && REFUSALS.includes(error.exitCode);
 }

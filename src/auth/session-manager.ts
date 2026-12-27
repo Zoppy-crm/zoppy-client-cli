@@ -6,10 +6,14 @@ import { Session, SessionStore, StoreData } from './session-store.js';
 const EXPIRY_SKEW_MS = 30_000;
 
 export class SessionManager {
+    private env: string | undefined;
+
     public constructor(
         private readonly store: SessionStore,
         private readonly requestedEnv: string | undefined
-    ) {}
+    ) {
+        this.env = requestedEnv;
+    }
 
     public async current(): Promise<Session> {
         const data: StoreData = await this.store.read();
@@ -47,13 +51,14 @@ export class SessionManager {
     }
 
     private pick(data: StoreData): Session {
-        const env: string | undefined = this.requestedEnv ?? data.activeEnv;
+        const env: string | undefined = this.env ?? data.activeEnv;
         const session: Session | undefined = env ? data.sessions[env] : undefined;
         if (!session) {
             const hint: string =
                 this.requestedEnv && (ENVIRONMENTS as readonly string[]).includes(this.requestedEnv) ? ` --env ${this.requestedEnv}` : '';
             throw new CliError(`Você não está autenticado${env ? ` em ${env}` : ''}. Rode "zoppy login${hint}".`, ExitCode.Unauthenticated);
         }
+        this.env = env;
         return session;
     }
 }

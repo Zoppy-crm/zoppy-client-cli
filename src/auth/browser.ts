@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 
-/** Best effort: the URL is always printed too, so a failure here never blocks the login. */
 export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env): void {
     if (env.ZOPPY_NO_BROWSER === '1') return;
     const [command, args] = browserCommand(url);
@@ -9,7 +8,7 @@ export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env): 
         child.on('error', () => undefined);
         child.unref();
     } catch {
-        // the printed URL is the fallback
+        return;
     }
 }
 

@@ -16,7 +16,6 @@ export interface Session {
     revocationEndpoint: string;
     accessToken: string;
     refreshToken: string;
-    /** Epoch milliseconds when the access token stops being valid. */
     accessExpiresAt: number;
     scope?: string;
 }
@@ -32,7 +31,6 @@ export interface StoreData {
 
 interface EncryptedFile {
     v: 1;
-    /** Where the key came from: the OS keychain, or (absent) derived from this machine and user. */
     key?: 'keychain';
     salt: string;
     iv: string;
@@ -45,7 +43,6 @@ interface StoreKey {
     secret: string;
 }
 
-/** Shown after login when the keychain could not be used. */
 export const FILE_STORAGE = 'arquivo cifrado (chave da máquina)';
 
 const FILE_NAME = 'credentials.enc';
@@ -53,7 +50,6 @@ const LOCK_NAME = 'credentials.lock';
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 15_000;
 
-/** The file exists but does not open here: other machine, changed hostname, key gone from the keychain, or corrupted. login overwrites it, logout removes it. */
 export class UnreadableStoreError extends CliError {
     public constructor(
         filePath: string,
@@ -65,13 +61,7 @@ export class UnreadableStoreError extends CliError {
     }
 }
 
-/**
- * Encrypted file store (AES-256-GCM, mode 0600). The key is a random secret kept in the OS keychain (macOS Keychain,
- * Linux Secret Service) when there is one; without it, a key derived from this machine and this OS user, so a copied
- * file does not open elsewhere. With the keychain, the file alone opens nothing.
- */
 export class SessionStore {
-    /** The keychain is asked once per process: every read and write of the same run reuses the answer. */
     private vaultSecret?: Promise<string | undefined>;
     private lastSource?: StoreKey['source'];
 
@@ -81,7 +71,6 @@ export class SessionStore {
         private readonly vault: KeyVault | null = null
     ) {}
 
-    /** Where the last write put the key: the keychain name, or the machine-derived fallback. */
     public get storage(): string {
         return this.lastSource === 'keychain' && this.vault ? this.vault.name : FILE_STORAGE;
     }
@@ -101,7 +90,6 @@ export class SessionStore {
         return this.decrypt(raw);
     }
 
-    /** Drops the credentials file and its key (logout of the last session, or a store this machine cannot open). */
     public async remove(): Promise<void> {
         await rm(this.filePath, { force: true });
         if (!this.vault) return;
@@ -124,7 +112,6 @@ export class SessionStore {
         await rename(tmp, this.filePath);
     }
 
-    /** Serializes read-modify-write across concurrent zoppy processes (a refresh token is single use). */
     public async withLock<T>(fn: () => Promise<T>): Promise<T> {
         await mkdir(this.dir, { recursive: true, mode: 0o700 });
         const lockPath: string = join(this.dir, LOCK_NAME);
@@ -162,17 +149,12 @@ export class SessionStore {
         }
     }
 
-    /**
-     * The keychain key, created on the first write; a keychain that cannot be reached (no D-Bus, headless, locked and
-     * dismissed) falls back to the machine key. An older machine-key file moves to the keychain on its next write.
-     */
     private async writeKey(): Promise<StoreKey> {
         if (!this.vault) return { source: 'machine', secret: this.machineSecret };
         try {
             const existing: string | undefined = await this.readVault();
             if (existing) return { source: 'keychain', secret: existing };
             await this.vault.set(randomBytes(32).toString('hex'));
-            // Read back: when two first logins race, both end up encrypting with the key that stayed in the keychain.
             const stored: string | undefined = await this.vault.get();
             if (!stored) throw new VaultUnavailableError('o item gravado não foi relido');
             this.vaultSecret = Promise.resolve(stored);
@@ -228,11 +210,6 @@ export class SessionStore {
         }
     }
 
-    /**
-     * The file says its key is in the keychain. Item gone (another machine, removed by hand): only a new login helps.
-     * Keychain unreachable (ssh or cron without D-Bus, locked and dismissed): the session is still there, so say how
-     * to get to it or to keep a separate one here.
-     */
     private async keychainSecret(): Promise<string> {
         let secret: string | undefined;
         try {
@@ -254,8 +231,6 @@ export class SessionStore {
     }
 }
 
-/** A lock taken over as stale belongs to someone else now: removing it would let a third process in. */
-/** Owner token of a lock older than LOCK_STALE_MS (its process died holding it); undefined when the lock is fresh or gone. */
 async function staleLockOwner(lockPath: string): Promise<string | undefined> {
     try {
         const info = await stat(lockPath);
@@ -266,11 +241,6 @@ async function staleLockOwner(lockPath: string): Promise<string | undefined> {
     }
 }
 
-/**
- * Removes a stale lock without ever deleting a fresh one. Between judging it stale and acting, another process may have
- * taken it over and written its own lock: the atomic rename moves whatever is there aside, and if that is not the lock
- * judged stale (different owner) it goes back with `link`, which fails instead of overwriting a lock created meanwhile.
- */
 export async function takeOverStaleLock(lockPath: string, staleOwner: string): Promise<void> {
     const aside: string = `${lockPath}.${randomBytes(6).toString('hex')}`;
     try {
@@ -291,7 +261,7 @@ async function releaseIfOwned(lockPath: string, owner: string): Promise<void> {
     try {
         if ((await readFile(lockPath, 'utf8')) === owner) await rm(lockPath, { force: true });
     } catch {
-        // already gone
+        return;
     }
 }
 
@@ -308,7 +278,7 @@ function readMachineId(): string {
         try {
             return readFileSync(path, 'utf8').trim();
         } catch {
-            // next candidate
+            continue;
         }
     }
     return '';

@@ -34,7 +34,6 @@ export interface ToolCallResult {
     poll?: { tool: string; arguments: Record<string, unknown> };
 }
 
-/** What the server sends with 409 CONFIRMATION_REQUIRED: repeating the same call with this id executes it. */
 export interface ConfirmationChallenge {
     confirmationId: string;
     summary?: string;
@@ -55,7 +54,6 @@ export class ConfirmationRequiredError extends CliError {
     }
 }
 
-/** Tool calls run outside the session lock and some (metrics, AI drafts) take a while on the server. */
 const TOOL_CALL_TIMEOUT_MS = 120_000;
 
 export class McpClient {
@@ -84,7 +82,6 @@ export class McpClient {
         return response.body as ToolCallResult;
     }
 
-    /** One transparent retry after a 401: the access token may have been revoked or expired early on the server. */
     private async authorized(call: ApiCall): Promise<HttpResponse> {
         const first: Authorization = await this.sessions.accessToken();
         const response: HttpResponse = await this.send(first, call);

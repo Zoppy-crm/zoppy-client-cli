@@ -12,10 +12,8 @@ import { printResult } from './tools.js';
 
 const REQUEST_UPLOAD_URL = 'request_upload_url';
 const GET_IMPORT_MAPPING = 'get_import_mapping';
-/** A 25 MB sheet over a slow link; the ticket itself lasts longer than this. */
 const UPLOAD_TIMEOUT_MS = 300_000;
 const MAPPING_PAUSE_MS = 2_000;
-/** About a minute of analysis; after that the draft ID is enough to come back with `imports mapping get`. */
 const MAX_MAPPING_ROUNDS = 30;
 
 interface UploadTicket {
@@ -25,11 +23,6 @@ interface UploadTicket {
     acceptedExtensions?: string[];
 }
 
-/**
- * `zoppy imports upload <arquivo>`: asks for the single-use ticket (`request_upload_url`), sends the sheet as multipart
- * to the URL it names and waits for the analysis, returning the mapping summary (`get_import_mapping`) with the draft ID.
- * The ticket never reaches stdout or `--verbose`.
- */
 export async function importsUploadCommand(ctx: CommandContext, path: string, deps: FollowDeps = defaultFollowDeps): Promise<void> {
     const size: number = await fileSize(path);
     const ticketTool: ToolManifestItem = await ctx.manifest.find(REQUEST_UPLOAD_URL);
@@ -82,7 +75,6 @@ function ticketOf(result: ToolCallResult): UploadTicket {
     return data as UploadTicket;
 }
 
-/** Same checks the server does, before spending the single-use ticket on a file it would refuse. */
 function checkFile(path: string, size: number, ticket: UploadTicket): void {
     const extension: string = extname(path).slice(1).toLowerCase();
     const accepted: string[] = ticket.acceptedExtensions ?? [];
@@ -97,11 +89,6 @@ function checkFile(path: string, size: number, ticket: UploadTicket): void {
     }
 }
 
-/**
- * The server analyses the sheet after the upload; the mapping is worth returning only once it leaves ANALYZING.
- * Still analyzing after about a minute is exit 7 and Ctrl+C is exit 130, both with the draft ID and the command to
- * come back: the draft stays on the server either way.
- */
 async function waitForMapping(ctx: CommandContext, tool: ToolManifestItem, draftId: string, deps: FollowDeps): Promise<ToolCallResult> {
     const interruption: Interruption = deps.interruption();
     const read = (): Promise<ToolCallResult> =>

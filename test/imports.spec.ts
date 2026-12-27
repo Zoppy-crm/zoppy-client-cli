@@ -9,7 +9,6 @@ import { CliError } from '../src/output/exit-codes.js';
 import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
 import { cliEnv, loginThroughBrowser } from './support/run-cli.js';
 
-/** No real pauses; `stopAfter` pauses in, the user presses Ctrl+C. */
 function instantDeps(stopAfter = Infinity): FollowDeps {
     let pauses = 0;
     let stopped = false;
@@ -35,7 +34,6 @@ describe('imports upload: fim da análise da planilha', () => {
         api = await startFakeZoppyApi(options);
         const env: NodeJS.ProcessEnv = cliEnv(dir, api);
         await loginThroughBrowser(env);
-        // The spawned CLI ran with HOME=dir, which is part of the key of the credentials file.
         vi.stubEnv('HOME', dir);
         let stdout = '';
         vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stdout += String(chunk)), true));

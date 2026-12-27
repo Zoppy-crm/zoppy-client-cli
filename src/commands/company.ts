@@ -32,7 +32,6 @@ export async function companyListCommand(ctx: CommandContext, options: { search?
     );
 }
 
-/** Same effect policy as any live tool: asks in the terminal, needs --yes outside it. The catalog is refetched for the new company. */
 export async function companyUseCommand(ctx: CommandContext, companyId: string, options: { yes?: boolean }): Promise<void> {
     const tool: ToolManifestItem = await operatorTool(ctx, ASSUME_COMPANY);
     const result: ToolCallResult = await invokeTool(ctx, tool, { companyId }, options.yes === true);

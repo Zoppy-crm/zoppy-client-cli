@@ -16,7 +16,6 @@ import { CliError, ExitCode } from './output/exit-codes.js';
 import { resolveJsonMode } from './output/output.js';
 import { redactErrorDetails, redactText } from './output/redact.js';
 
-/** Commands that never need the catalog: they run without touching the network before their own action. */
 const FIXED_PATHS: readonly string[][] = [
     ['login'],
     ['logout'],
@@ -27,7 +26,6 @@ const FIXED_PATHS: readonly string[][] = [
     ['company', 'list'],
     ['company', 'use'],
     ['imports', 'upload'],
-    // Local groups, with no catalog domain of the same name: their help works without a session.
     ['agent'],
     ['skills']
 ];
@@ -35,7 +33,6 @@ const FIXED_PATHS: readonly string[][] = [
 const COMMANDER_ERROR_PREFIX = /^error: /;
 const COMMANDER_INFORMATIVE_CODES: readonly string[] = ['commander.helpDisplayed', 'commander.version', 'commander.help'];
 
-/** Options this CLI adds to known tools on top of their schema. */
 const TOOL_EXTRAS: ToolExtras = { [GET_TASK]: watchOptions };
 
 export async function run(argv: string[]): Promise<number> {
@@ -60,11 +57,6 @@ interface TypedCommand {
     options: GlobalOptions;
 }
 
-/**
- * The tree under the fixed commands comes from the catalog (`cliPath`). The catalog is read only when the words typed
- * need it; help without a command uses whatever is cached, without network. A path the cache does not know triggers one
- * refetch, so a tool published on the server becomes a command without a new release.
- */
 async function loadToolCommands(program: Command, typed: TypedCommand): Promise<void> {
     const words: string[] = typed.words[0] === 'help' ? typed.words.slice(1) : typed.words;
     if (FIXED_PATHS.some((path: string[]) => path.every((word: string, index: number) => words[index] === word))) return;
@@ -84,10 +76,6 @@ async function loadToolCommands(program: Command, typed: TypedCommand): Promise<
     attachToolCommands(program, tools, runTool, TOOL_EXTRAS);
 }
 
-/**
- * Leading command words (until the first option of the command itself) and the global options wherever they are, before
- * `--`: they decide the environment, the catalog lookup and the HTTP trace before commander parses anything.
- */
 function scanArgs(args: string[]): TypedCommand {
     const words: string[] = [];
     const options: GlobalOptions = {};

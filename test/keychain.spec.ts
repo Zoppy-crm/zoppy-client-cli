@@ -7,7 +7,6 @@ interface Recorded {
     input?: string;
 }
 
-/** Answers each command with the next result and records how it was called. */
 function fakeRunner(results: CommandResult[]): { run: (c: string, a: string[], i?: string) => Promise<CommandResult>; calls: Recorded[] } {
     const calls: Recorded[] = [];
     return {

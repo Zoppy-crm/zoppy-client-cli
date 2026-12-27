@@ -1,7 +1,6 @@
 import { InvalidArgumentError, Option } from 'commander';
 import { parseArgValue } from '../commands/arguments.js';
 
-/** A top-level input property exposed as a flag; `attribute` is where commander puts the parsed value. */
 export interface SchemaFlag {
     property: string;
     attribute: string;
@@ -10,7 +9,6 @@ export interface SchemaFlag {
 
 type JsonSchema = Record<string, unknown>;
 
-/** Flags every generated command already owns, plus the global ones; a property with one of these names stays reachable by --arg (as does a `no*` property). */
 export const RESERVED_FLAGS: ReadonlySet<string> = new Set([
     'input',
     'arg',
@@ -24,11 +22,6 @@ export const RESERVED_FLAGS: ReadonlySet<string> = new Set([
     'version'
 ]);
 
-/**
- * One flag per top-level property of the tool's input schema: `segmentId` becomes `--segment-id`, typed by the schema
- * (number, boolean, enum, repeatable array, JSON for objects). Required properties are not enforced here, since they may
- * come from --input; the server validates and answers with exit 2.
- */
 export function flagsForSchema(schema: JsonSchema | undefined): SchemaFlag[] {
     const properties: unknown = schema?.properties;
     if (typeof properties !== 'object' || properties === null) return [];
@@ -45,7 +38,6 @@ export function flagsForSchema(schema: JsonSchema | undefined): SchemaFlag[] {
     return flags;
 }
 
-/** commander reads `--no-x` as the negation of `--x`; such a property would not land under its own name. */
 function isNegation(name: string): boolean {
     return name === 'no' || name.startsWith('no-');
 }
@@ -70,7 +62,6 @@ function buildOption(name: string, schema: JsonSchema, required: boolean): Optio
     return option.argParser((value: string) => parseArgValue(value));
 }
 
-/** `["string","null"]` and `anyOf: [{type:"string"},{type:"null"}]` both read as string. */
 function primaryType(schema: JsonSchema): string | undefined {
     const declared: unknown = schema.type;
     const candidates: unknown[] = Array.isArray(declared)
@@ -106,7 +97,6 @@ function parseInteger(value: string): number {
     return parsed;
 }
 
-/** Repeat the flag for each item; a JSON array value adds all of its items. */
 function appendItems(value: string, previous: unknown): unknown[] {
     const parsed: unknown = parseArgValue(value);
     const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];

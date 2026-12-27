@@ -6,7 +6,6 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printInfo } from '../output/output.js';
 import { ManifestCache, ManifestEntry, ManifestKey, StoredCompany } from './manifest-cache.js';
 
-/** A cached catalog older than this is refetched even when nothing else changed. */
 export interface ActiveCompany {
     id: string;
     name: string;
@@ -14,15 +13,8 @@ export interface ActiveCompany {
 
 export const MANIFEST_TTL_MS: number = 60 * 60 * 1000;
 
-/** Server-side confirmation handle: the CLI fills it on its own, it is never a flag or a schema field for the user. */
 const HIDDEN_PROPERTIES: readonly string[] = ['confirmationId'];
 
-/**
- * The catalog the CLI builds commands from. Cached per environment and dropped when the environment, the login
- * (client and scope), the CLI version or the active company change, when it gets old, and when the server says a
- * tool does not exist. A name or path the cache does not know triggers one refetch, so a tool published on the
- * server works without a new CLI release.
- */
 export class ManifestService {
     private cacheFailureReported = false;
 
@@ -34,7 +26,6 @@ export class ManifestService {
         private readonly warn: (message: string) => void = printInfo
     ) {}
 
-    /** Cached tools only, without network or login prompts; used to show the dynamic commands in the help. */
     public async cachedTools(): Promise<ToolManifestItem[] | undefined> {
         try {
             const session: Session = await this.sessions.current();
@@ -57,7 +48,6 @@ export class ManifestService {
         return tools;
     }
 
-    /** Looks a tool up by name, refetching once before giving up with exit 5. */
     public async find(name: string): Promise<ToolManifestItem> {
         const tool: ToolManifestItem | undefined = await this.lookup((item: ToolManifestItem) => item.name === name);
         if (tool) return tool;
@@ -71,7 +61,6 @@ export class ManifestService {
         return (await this.tools()).find(match) ?? (await this.tools({ refresh: true })).find(match);
     }
 
-    /** Logout: the catalog of a session that no longer exists is not kept around. */
     public async forget(env: string): Promise<void> {
         await this.maintainCache(() => this.cache.forget(env));
     }
@@ -80,12 +69,10 @@ export class ManifestService {
         await this.maintainCache(async () => this.cache.remove((await this.sessions.current()).env));
     }
 
-    /** Every tool response carries the active company; a different one than the last seen drops the catalog. */
     public async observeCompany(company: ActiveCompany | null): Promise<void> {
         await this.maintainCache(() => this.recordCompany(company));
     }
 
-    /** Last active company seen with this login, without network: null when none, undefined when not seen yet. */
     public async activeCompany(): Promise<ActiveCompany | null | undefined> {
         try {
             const seen: StoredCompany | undefined = await this.storedCompany(await this.sessions.current());

@@ -26,7 +26,6 @@ interface FakeState {
     observed: unknown[];
 }
 
-/** Context whose server answers each call with the next item of `answers` (a result or an error to throw). */
 function fakeContext(answers: Array<ToolCallResult | Error>): { ctx: CommandContext; state: FakeState } {
     const state: FakeState = { calls: [], invalidated: 0, observed: [] };
     const ctx = {

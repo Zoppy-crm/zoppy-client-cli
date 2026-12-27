@@ -19,7 +19,6 @@ const session: Session = {
     scope: 'mcp:operate'
 };
 
-/** In-memory keychain; `down` makes every call fail as a keychain with no D-Bus would. */
 class FakeVault implements KeyVault {
     public readonly name = 'Keychain de teste';
     public secret: string | undefined;

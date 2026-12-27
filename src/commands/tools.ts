@@ -56,10 +56,6 @@ export async function callCommand(
     await runToolCommand(ctx, await ctx.manifest.find(name), args, options.yes === true);
 }
 
-/**
- * `call` and the commands generated from cliPath share the same path to the server and the same output. A `poll`
- * directive is followed until the result is there; `tasks get --watch` follows the task until it ends.
- */
 export async function runToolCommand(
     ctx: CommandContext,
     tool: ToolManifestItem,
@@ -77,7 +73,6 @@ export async function runToolCommand(
     printResult(ctx, await followPoll(ctx, await invokeTool(ctx, tool, args, yes)));
 }
 
-/** The envelope (data + active company) by default; with --fields, only the chosen paths of the data. */
 export function printResult(ctx: CommandContext, result: ToolCallResult): void {
     printData(ctx.output.fields ? result.data : result, ctx.output, () => renderValue(result.data));
 }

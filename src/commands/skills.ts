@@ -9,9 +9,7 @@ import { invokeTool } from './invoke.js';
 
 const LIST_RECIPES = 'list_recipes';
 const LOAD_RECIPE = 'load_recipe';
-/** Claude Code reads project skills from here; other agents take `--target`. */
 export const DEFAULT_SKILLS_DIR: string = join('.claude', 'skills');
-/** Agent Skills: lowercase letters, digits and hyphens, up to 64 characters, equal to the directory name. */
 const MAX_NAME = 64;
 const PREFIX = 'zoppy-';
 
@@ -28,11 +26,6 @@ export interface InstalledSkill {
     status: 'created' | 'updated' | 'unchanged';
 }
 
-/**
- * `zoppy skills install [--target <dir>]`: the curated Zoppy recipes (`list_recipes`, then `load_recipe` for each)
- * become one `zoppy-<key>/SKILL.md` per recipe in the target directory. Running it again updates what changed and
- * leaves the rest untouched; skills that are not Zoppy's are never touched.
- */
 export async function skillsInstallCommand(ctx: CommandContext, options: { target?: string }): Promise<void> {
     const target: string = resolve(options.target ?? DEFAULT_SKILLS_DIR);
     const listTool: ToolManifestItem = await ctx.manifest.find(LIST_RECIPES);
@@ -65,7 +58,6 @@ function contentOf(result: ToolCallResult, key: string): string {
     return content;
 }
 
-/** The key comes from the server: only [a-z0-9-] reaches the file system, so it can never leave the target directory. */
 export function skillName(key: string): string {
     const slug: string = key
         .normalize('NFD')
@@ -76,10 +68,6 @@ export function skillName(key: string): string {
     return `${PREFIX}${slug || 'roteiro'}`.slice(0, MAX_NAME).replace(/-+$/, '');
 }
 
-/**
- * One directory per recipe: keys that sanitize to the same name (`natal-acao` and `Natal Ação`) get a suffix from
- * their own key, stable across runs, instead of overwriting each other.
- */
 export function skillNames(keys: string[]): string[] {
     const plain: string[] = keys.map(skillName);
     return plain.map((name: string, index: number) => {

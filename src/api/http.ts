@@ -12,22 +12,17 @@ export interface RequestOptions {
     headers?: Record<string, string>;
     json?: unknown;
     form?: Record<string, string>;
-    /** multipart/form-data (file upload); fetch writes the boundary header. */
     multipart?: FormData;
-    /** Aborts the request after this long (default 10 s, well under the 30 s after which a session lock counts as stale). */
     timeoutMs?: number;
-    /** Ctrl+C while following: aborts the request in flight instead of waiting for it to answer (exit 130). */
     signal?: AbortSignal;
 }
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-/** Response bodies longer than this are cut in the --verbose trace. */
 const TRACE_BODY_LIMIT = 2_000;
 
 let trace: ((line: string) => void) | undefined;
 
-/** `--verbose`: every request and response goes to this writer, with credentials redacted. */
 export function configureHttpTrace(writer: ((line: string) => void) | undefined): void {
     trace = writer;
 }
@@ -71,7 +66,6 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     }
 }
 
-/** Raises a CliError carrying the exit code of the HTTP status and the server's own explanation. */
 export function failFromResponse(response: HttpResponse, fallback: string): never {
     throw new CliError(
         errorMessage(response.body) ?? `${fallback} (HTTP ${response.status})`,
@@ -118,7 +112,6 @@ function traceResponse(response: HttpResponse, elapsedMs: number): void {
     trace(`   body: ${text.length > TRACE_BODY_LIMIT ? `${text.slice(0, TRACE_BODY_LIMIT)}... (${text.length} caracteres)` : text}`);
 }
 
-/** File parts show name and size; text parts show only their name. */
 function describeMultipart(form: FormData): string {
     const parts: string[] = [];
     form.forEach((value: unknown, key: string) => {

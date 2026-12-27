@@ -7,25 +7,19 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printData } from '../output/output.js';
 import { CommandContext } from './context.js';
 
-/** Name of the MCP server entry in every agent's config. */
 export const SERVER_NAME = 'zoppy';
 
 export const AGENTS = ['claude-code', 'cursor', 'codex', 'vscode', 'claude-desktop'] as const;
 export type AgentName = (typeof AGENTS)[number];
 
 interface AgentTarget {
-    /** Config file for this user on this OS. */
     file: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string;
-    /** The new config text, or the same text when the entry is already there. */
     apply: (current: string | undefined, url: string, file: string) => string;
-    /** What is left for the user to do in the agent (authorize the MCP in the browser, restart). */
     next: string;
 }
 
-/** How an entry says where the server is: replaced by ours, so an old stdio entry does not end up half http. */
 const TRANSPORT_KEYS: readonly string[] = ['type', 'url', 'serverUrl', 'transport', 'command', 'args'];
 
-/** JSON configs: `<container>.zoppy` gets our transport, the user's other fields in it and the rest of the file kept. */
 const jsonTarget = (
     file: AgentTarget['file'],
     container: string,
@@ -56,7 +50,6 @@ const TARGETS: Record<AgentName, AgentTarget> = {
         (url: string) => ({ type: 'http', url }),
         'No VS Code, abra o mcp.json e clique em Start no servidor zoppy.'
     ),
-    // Claude Desktop reads local (stdio) servers from this file; mcp-remote bridges to the remote MCP and does the OAuth.
     'claude-desktop': jsonTarget(
         (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => join(appConfigDir(env, platform), 'Claude', 'claude_desktop_config.json'),
         'mcpServers',
@@ -83,11 +76,6 @@ export interface AgentSetupDeps {
 
 const defaultDeps: AgentSetupDeps = { env: process.env, platform: process.platform, now: () => new Date() };
 
-/**
- * `zoppy agent setup <agente>`: points the agent at the remote Zoppy MCP. Idempotent: an entry already equal leaves the
- * file untouched; otherwise the file is copied aside first (`<arquivo>.zoppy-backup-<data>`) and only the `zoppy`
- * entry changes. A file it cannot parse is never rewritten: the error carries the snippet to paste by hand.
- */
 export async function agentSetupCommand(
     ctx: CommandContext,
     agent: AgentName,
@@ -160,17 +148,11 @@ function setJsonEntry(current: string | undefined, file: string, container: stri
     return `${JSON.stringify(next, null, indentOf(current))}\n`;
 }
 
-/** Keeps the indentation the file already uses (tabs or N spaces), two spaces for a new file. */
 function indentOf(text: string | undefined): string | number {
     const match: RegExpMatchArray | null | undefined = text?.match(/\n([ \t]+)\S/);
     return match?.[1] ?? 2;
 }
 
-/**
- * Codex TOML, edited by line and never re-serialized: in `[mcp_servers.zoppy]` only `url` is set (and `command`/`args`
- * of an old stdio entry dropped); its other keys, its subtables, comments and the rest of the file stay as they were.
- * The server written another way (dotted key, inline table, multi-line string) is refused with the snippet to paste.
- */
 export function setTomlServer(current: string, url: string, file: string): string {
     const urlLine: string = `url = ${JSON.stringify(url)}`;
     const block: string = `[mcp_servers.${SERVER_NAME}]\n${urlLine}\n`;
@@ -212,7 +194,6 @@ export function setTomlServer(current: string, url: string, file: string): strin
             if (!wroteUrl) kept.push(urlLine);
             wroteUrl = true;
         } else if (key === 'command' || key === 'args') {
-            // A multi-line array goes with its key.
             let depth: number = bracketDepth(line.slice(line.indexOf('=') + 1));
             while (depth > 0 && index + 1 < body.length) depth += bracketDepth(body[++index] as string);
         } else {
@@ -223,7 +204,6 @@ export function setTomlServer(current: string, url: string, file: string): strin
     return [...lines.slice(0, start + 1), ...kept, ...lines.slice(end)].join('\n');
 }
 
-/** `[a . "b"]` -> `a.b`, `[[x]]` -> `[[x]]`; undefined for a line that is not a table header. */
 function tableName(line: string): string | undefined {
     const array: RegExpMatchArray | null = line.match(/^\s*\[\[\s*([^[\]]+?)\s*\]\]\s*(#.*)?$/);
     if (array) return `[[${array[1]}]]`;
@@ -234,13 +214,11 @@ function tableName(line: string): string | undefined {
         .join('.');
 }
 
-/** Open minus closed brackets outside strings and comments (good enough for an `args = [...]` value). */
 function bracketDepth(text: string): number {
     const code: string = text.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '').replace(/#.*/, '');
     return (code.match(/\[/g)?.length ?? 0) - (code.match(/]/g)?.length ?? 0);
 }
 
-/** `<arquivo>.zoppy-backup-<data>`, with `-2`, `-3`... when a copy from the same second exists: never overwritten. */
 export async function backUp(file: string, now: Date): Promise<string> {
     const stamp: string = now.toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
     for (let attempt = 1; ; attempt += 1) {
@@ -254,10 +232,6 @@ export async function backUp(file: string, now: Date): Promise<string> {
     }
 }
 
-/**
- * Same mode as the file it replaces (0600 for a new one: some of these configs hold other servers' tokens). A symlinked
- * config (dotfiles) is written through the link, which stays a link.
- */
 async function writeAtomically(link: string, text: string): Promise<void> {
     const file: string = await realpath(link).catch(() => link);
     await mkdir(dirname(file), { recursive: true });

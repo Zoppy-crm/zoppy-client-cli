@@ -2,7 +2,6 @@ import { failFromResponse, HttpResponse, request } from '../api/http.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 
 export const CLIENT_NAME = 'zoppy-cli';
-/** Registered once; the api accepts any loopback port at authorize time (RFC 8252 §7.3). */
 export const REGISTERED_REDIRECT_URI = 'http://127.0.0.1/callback';
 
 export interface TokenResponse {

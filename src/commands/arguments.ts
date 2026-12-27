@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 
-/** `--input` (file or `-` for stdin) is the base object; each `--arg k=v` overrides one key, dotted keys nest. */
 export async function buildArguments(
     input: string | undefined,
     pairs: string[],

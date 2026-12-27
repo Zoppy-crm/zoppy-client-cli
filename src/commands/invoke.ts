@@ -7,15 +7,8 @@ import { CommandContext } from './context.js';
 
 const TOOL_NOT_FOUND = 'MCP_TOOL_NOT_FOUND';
 
-/** Switching company changes the catalog, whichever command did it (`company use`, the generated command, `call`). */
 export const ASSUME_COMPANY = 'assume_company';
 
-/**
- * Every tool execution goes through here (`call`, the commands generated from cliPath, `company use`).
- * Static effect gate first, then the server's own confirmation when it asks for one. In the terminal the server's summary
- * and impact are shown and asked about before the call is repeated with the confirmationId; with --yes they go to stderr
- * and the call completes. The user never handles the confirmationId. `signal` aborts the request in flight (Ctrl+C).
- */
 export async function invokeTool(
     ctx: CommandContext,
     tool: ToolManifestItem,
@@ -48,7 +41,6 @@ export async function invokeTool(
     }
 }
 
-/** Keeps the manifest cache honest: a company switch, a different active company or a tool the server no longer knows drops it. */
 async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
     try {
         const result: ToolCallResult = await call();

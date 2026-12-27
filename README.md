@@ -150,6 +150,8 @@ A sessão fica em `~/.config/zoppy/credentials.enc` (modo `0600`), cifrada com A
 
 ## Desenvolvimento
 
+O porquê das escolhas de sessão, confirmação e catálogo está em [docs/decisoes.md](docs/decisoes.md).
+
 ```sh
 npm ci
 npm run build

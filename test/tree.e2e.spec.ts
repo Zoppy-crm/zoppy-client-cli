@@ -103,6 +103,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
 
     it('T6 (C6) tool publicada no servidor depois do cache vira comando e funciona no call, sem nova versão da CLI', async () => {
         await start();
+        await runCli(['whoami'], env);
         await runCli(['tools', 'list'], env);
         api.addTool({
             name: 'list_referrals',
@@ -119,6 +120,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(viaTree.code).toBe(0);
         expect(viaCall.code).toBe(0);
         expect(api.calls).toEqual([
+            { name: 'whoami', args: {} },
             { name: 'list_referrals', args: { pageSize: 10 } },
             { name: 'list_referrals', args: {} }
         ]);

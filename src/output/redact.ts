@@ -5,8 +5,8 @@ const REDACTED = '[redacted]';
  * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
  */
 const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
-const ERROR_SECRET_KEY = /token|secret|password|ticket|verifier|authorization|curl|confirmationid/i;
-const AUTHORIZATION_HEADER = /\b(authorization["']?\s*[:=]\s*["']?(?:[\w-]+\s+)?)[^\s"']+/gi;
+const ERROR_SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmationid/i;
+const AUTHORIZATION_HEADER = /\b(authorization["']?\s*[:=]\s*["']?)(?:((?:bearer|basic|ticket)\s+)[^\s"']+|[^\s"']+(?:\s+[^\s"']+)?)/gi;
 const BEARER_CREDENTIAL = /\b(bearer)\s+[^\s"']+/gi;
 const UPLOAD_TICKET = /\b(ticket)\s+[\w-]{20,}/gi;
 
@@ -40,7 +40,7 @@ export function redactErrorDetails(details: unknown): unknown {
 
 export function redactText(text: string): string {
     return text
-        .replace(AUTHORIZATION_HEADER, `$1${REDACTED}`)
+        .replace(AUTHORIZATION_HEADER, `$1$2${REDACTED}`)
         .replace(BEARER_CREDENTIAL, `$1 ${REDACTED}`)
         .replace(UPLOAD_TICKET, `$1 ${REDACTED}`);
 }

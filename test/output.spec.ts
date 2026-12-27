@@ -74,10 +74,21 @@ describe('redação do --verbose', () => {
         ]);
     });
 
+    it('R7 detalhe de erro mascara o ticket de upload e mantém o ticket médio', () => {
+        expect(redactErrorDetails({ ticket: 't', uploadTicket: 'u', ticketMedio: 120 })).toEqual({
+            ticket: '[redacted]',
+            uploadTicket: '[redacted]',
+            ticketMedio: 120
+        });
+    });
+
     it.each([
         ['bearer minúsculo', 'recusado: bearer abc.def', 'recusado: bearer [redacted]'],
         ['ticket de upload', 'use TICKET q7Zt1Xw0b2Kc9Lm4Np8Rs5Vd', 'use TICKET [redacted]'],
         ['cabeçalho sem esquema', 'authorization=abc123', 'authorization=[redacted]'],
+        ['cabeçalho sem esquema seguido de texto', 'Authorization: abc123 expirou', 'Authorization: [redacted]'],
+        ['esquema desconhecido', 'Authorization: Custom abc123 expirou', 'Authorization: [redacted] expirou'],
+        ['esquema conhecido seguido de texto', 'Authorization: Basic abc123 expirou', 'Authorization: Basic [redacted] expirou'],
         ['ticket médio não é credencial', 'Ticket médio de R$ 120 e ticket alto', 'Ticket médio de R$ 120 e ticket alto']
     ])('R6 aviso e progresso mascaram só credencial: %s', (_case: string, message: string, shown: string) => {
         const written: string[] = [];

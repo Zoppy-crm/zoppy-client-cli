@@ -258,7 +258,10 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
             const run = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-1', '--yes'], env);
 
             expect(run.code).toBe(0);
-            expect(JSON.parse(run.stdout)).toMatchObject({ activeCompany: { name: 'Loja Exemplo' } });
+            expect(JSON.parse(run.stdout)).toMatchObject({
+                data: { echo: { opportunityId: 'opp-1' } },
+                activeCompany: { name: 'Loja Exemplo' }
+            });
             expect(run.stderr).toContain('Aviso: o cache local do catálogo não foi atualizado');
             expect(api.calls.filter((call) => call.confirmationId)).toHaveLength(1);
         });

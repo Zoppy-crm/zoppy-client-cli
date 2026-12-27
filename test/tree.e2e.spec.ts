@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -181,6 +181,20 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(JSON.parse(used.stdout)).toEqual({ activeCompany: { id: 'c0ffee00-0000-4000-8000-000000000002', name: 'Outra Loja' } });
         expect(after.code).toBe(0);
         expect(JSON.parse(whoami.stdout).activeCompany.name).toBe('Outra Loja');
+    });
+
+    it('T12 troca de empresa com o cache somente leitura: avisa e a ação seguinte vale para a empresa nova', async () => {
+        await start({ persona: 'GLOBAL' });
+        await runCli(['tools', 'list'], env);
+        await chmod(join(dir, 'cache'), 0o500);
+
+        const used = await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'], env);
+        const created = await runCli(['segments', 'create', '--arg', 'name=VIP'], env);
+        await chmod(join(dir, 'cache'), 0o700);
+
+        expect([used.code, created.code]).toEqual([0, 0]);
+        expect(used.stderr).toContain('confira com "zoppy whoami"');
+        expect(JSON.parse(created.stdout).activeCompany.name).toBe('Outra Loja');
     });
 
     it('T10 usuário de loja (não GLOBAL): company list sai com 4 explicando que é só para operador', async () => {

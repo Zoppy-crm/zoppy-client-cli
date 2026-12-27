@@ -31,6 +31,9 @@ const FIXED_PATHS: readonly string[][] = [
     ['skills']
 ];
 
+const COMMANDER_ERROR_PREFIX = /^error: /;
+const COMMANDER_INFORMATIVE_CODES: readonly string[] = ['commander.helpDisplayed', 'commander.version', 'commander.help'];
+
 /** Options this CLI adds to known tools on top of their schema. */
 const TOOL_EXTRAS: ToolExtras = { [GET_TASK]: watchOptions };
 
@@ -198,14 +201,8 @@ function positiveInteger(value: string): number {
 }
 
 function reportError(error: unknown, options: GlobalOptions): number {
-    if (error instanceof CommanderError) {
-        if (error.code === 'commander.helpDisplayed' || error.code === 'commander.version' || error.code === 'commander.help')
-            return ExitCode.Ok;
-        process.stderr.write(`${error.message}\n`);
-        return ExitCode.InvalidArgument;
-    }
-    const cliError: CliError =
-        error instanceof CliError ? error : new CliError(error instanceof Error ? error.message : String(error), ExitCode.Generic);
+    if (error instanceof CommanderError && COMMANDER_INFORMATIVE_CODES.includes(error.code)) return ExitCode.Ok;
+    const cliError: CliError = toCliError(error);
     if (resolveJsonMode(options.json)) {
         process.stderr.write(
             `${JSON.stringify({ error: { message: cliError.message, exitCode: cliError.exitCode, details: cliError.details } })}\n`
@@ -214,4 +211,10 @@ function reportError(error: unknown, options: GlobalOptions): number {
         process.stderr.write(`Erro: ${cliError.message}\n`);
     }
     return cliError.exitCode;
+}
+
+function toCliError(error: unknown): CliError {
+    if (error instanceof CliError) return error;
+    if (error instanceof CommanderError) return new CliError(error.message.replace(COMMANDER_ERROR_PREFIX, ''), ExitCode.InvalidArgument);
+    return new CliError(error instanceof Error ? error.message : String(error), ExitCode.Generic);
 }

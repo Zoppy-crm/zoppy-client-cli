@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,18 +23,27 @@ describe('ManifestService', () => {
     let fetches: number;
     let clock: number;
     let service: ManifestService;
+    let warnings: string[];
 
     beforeEach(async () => {
         dir = await mkdtemp(join(tmpdir(), 'zoppy-manifest-'));
         session = { env: 'prod', apiUrl: 'https://api', clientId: 'dcr_1', scope: 'mcp:operate' } as Session;
         fetches = 0;
         clock = 1_000;
+        warnings = [];
         const mcp = { listTools: async () => ((fetches += 1), [tool]) } as unknown as McpClient;
         const sessions = { current: async () => session } as unknown as SessionManager;
-        service = new ManifestService(new ManifestCache(dir), mcp, sessions, () => clock);
+        service = new ManifestService(
+            new ManifestCache(dir),
+            mcp,
+            sessions,
+            () => clock,
+            (message: string) => void warnings.push(message)
+        );
     });
 
     afterEach(async () => {
+        await chmod(dir, 0o700);
         await rm(dir, { recursive: true, force: true });
     });
 
@@ -88,5 +97,30 @@ describe('ManifestService', () => {
     it('M4 cachedTools não busca na rede', async () => {
         expect(await service.cachedTools()).toBeUndefined();
         expect(fetches).toBe(0);
+    });
+
+    it('M6 cache que não grava: o catálogo lido do servidor é devolvido e a falha vira um aviso só', async () => {
+        await rm(dir, { recursive: true, force: true });
+        await writeFile(dir, '');
+
+        expect(await service.tools()).toEqual([tool]);
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('Aviso: o cache local do catálogo não foi atualizado');
+    });
+
+    it.each([
+        ['observeCompany', (): Promise<void> => service.observeCompany({ id: 'c-2', name: 'Loja Dois' })],
+        ['invalidate', (): Promise<void> => service.invalidate()],
+        ['forget', (): Promise<void> => service.forget('prod')]
+    ])('M7 %s não derruba o comando quando a manutenção do cache falha', async (_name: string, maintain: () => Promise<void>) => {
+        await service.tools();
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await chmod(dir, 0o500);
+
+        await maintain();
+
+        expect(warnings).toHaveLength(1);
     });
 });

@@ -3,6 +3,7 @@ import { SessionManager } from '../auth/session-manager.js';
 import { Session } from '../auth/session-store.js';
 import { CLI_VERSION } from '../config/version.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
+import { printInfo } from '../output/output.js';
 import { ManifestCache, ManifestEntry, ManifestKey, StoredCompany } from './manifest-cache.js';
 
 /** A cached catalog older than this is refetched even when nothing else changed. */
@@ -23,11 +24,14 @@ const HIDDEN_PROPERTIES: readonly string[] = ['confirmationId'];
  * server works without a new CLI release.
  */
 export class ManifestService {
+    private cacheFailureReported = false;
+
     public constructor(
         private readonly cache: ManifestCache,
         private readonly mcp: McpClient,
         private readonly sessions: SessionManager,
-        private readonly now: () => number = Date.now
+        private readonly now: () => number = Date.now,
+        private readonly warn: (message: string) => void = printInfo
     ) {}
 
     /** Cached tools only, without network or login prompts; used to show the dynamic commands in the help. */
@@ -49,7 +53,7 @@ export class ManifestService {
             if (entry && this.isFresh(entry, key)) return entry.tools;
         }
         const tools: ToolManifestItem[] = (await this.mcp.listTools()).map(withoutHiddenProperties);
-        await this.cache.write(session.env, { key, fetchedAt: this.now(), tools });
+        await this.maintainCache(() => this.cache.write(session.env, { key, fetchedAt: this.now(), tools }));
         return tools;
     }
 
@@ -69,23 +73,16 @@ export class ManifestService {
 
     /** Logout: the catalog of a session that no longer exists is not kept around. */
     public async forget(env: string): Promise<void> {
-        await this.cache.forget(env);
+        await this.maintainCache(() => this.cache.forget(env));
     }
 
     public async invalidate(): Promise<void> {
-        const session: Session = await this.sessions.current();
-        await this.cache.remove(session.env);
+        await this.maintainCache(async () => this.cache.remove((await this.sessions.current()).env));
     }
 
     /** Every tool response carries the active company; a different one than the last seen drops the catalog. */
     public async observeCompany(company: ActiveCompany | null): Promise<void> {
-        const session: Session = await this.sessions.current();
-        const seen: StoredCompany | undefined = await this.storedCompany(session);
-        const id: string | null = company?.id ?? null;
-        const name: string | null = company?.name ?? null;
-        if (seen && seen.id !== id) await this.cache.remove(session.env);
-        if (seen?.id === id && seen.name === name) return;
-        await this.cache.writeCompany(session.env, { clientId: session.clientId, id, name });
+        await this.maintainCache(() => this.recordCompany(company));
     }
 
     /** Last active company seen with this login, without network: null when none, undefined when not seen yet. */
@@ -99,9 +96,36 @@ export class ManifestService {
         }
     }
 
+    private async recordCompany(company: ActiveCompany | null): Promise<void> {
+        const session: Session = await this.sessions.current();
+        const seen: StoredCompany | undefined = await this.storedCompany(session);
+        const id: string | null = company?.id ?? null;
+        const name: string | null = company?.name ?? null;
+        if (seen && seen.id !== id) await this.cache.remove(session.env);
+        if (seen?.id === id && seen.name === name) return;
+        await this.cache.writeCompany(session.env, { clientId: session.clientId, id, name });
+    }
+
     private async storedCompany(session: Session): Promise<StoredCompany | undefined> {
         const seen: StoredCompany | undefined = await this.cache.readCompany(session.env);
         return seen?.clientId === session.clientId ? seen : undefined;
+    }
+
+    private async maintainCache(task: () => Promise<void>): Promise<void> {
+        try {
+            await task();
+        } catch (error) {
+            this.reportCacheFailure(error);
+        }
+    }
+
+    private reportCacheFailure(error: unknown): void {
+        if (this.cacheFailureReported) return;
+        this.cacheFailureReported = true;
+        const reason: string = error instanceof Error ? error.message : String(error);
+        this.warn(
+            `Aviso: o cache local do catálogo não foi atualizado (${reason}). A empresa ativa mostrada nas confirmações pode estar desatualizada; confira com "zoppy whoami".`
+        );
     }
 
     private isFresh(entry: ManifestEntry, key: ManifestKey): boolean {

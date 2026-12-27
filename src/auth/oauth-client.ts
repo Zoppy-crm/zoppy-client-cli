@@ -10,7 +10,7 @@ export interface TokenResponse {
     refresh_token: string;
     token_type: string;
     expires_in: number;
-    scope: string;
+    scope?: string;
 }
 
 export class OAuthInvalidGrantError extends CliError {

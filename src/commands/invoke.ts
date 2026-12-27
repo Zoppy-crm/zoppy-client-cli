@@ -4,6 +4,7 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
 import { ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
+import { pendingWrite } from './pending.js';
 
 const TOOL_NOT_FOUND = 'MCP_TOOL_NOT_FOUND';
 
@@ -44,13 +45,22 @@ export async function invokeTool(
 async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
     try {
         const result: ToolCallResult = await call();
+        if (tool.name === ASSUME_COMPANY && pendingWrite(tool, result)) {
+            await ctx.manifest.forgetCurrent();
+            return result;
+        }
         if (tool.name === ASSUME_COMPANY) await ctx.manifest.invalidate();
         await ctx.manifest.observeCompany(result.activeCompany ?? null);
         return result;
     } catch (error) {
+        if (tool.name === ASSUME_COMPANY && isUncertain(error)) await ctx.manifest.forgetCurrent();
         if (error instanceof CliError && (error.details as { errorType?: unknown } | undefined)?.errorType === TOOL_NOT_FOUND) {
             await ctx.manifest.invalidate();
         }
         throw error;
     }
+}
+
+function isUncertain(error: unknown): boolean {
+    return error instanceof CliError && (error.exitCode === ExitCode.Transient || error.exitCode === ExitCode.Interrupted);
 }

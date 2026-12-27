@@ -65,6 +65,10 @@ export class ManifestService {
         await this.maintainCache(() => this.cache.forget(env));
     }
 
+    public async forgetCurrent(): Promise<void> {
+        await this.maintainCache(async () => this.cache.forget((await this.sessions.current()).env));
+    }
+
     public async invalidate(): Promise<void> {
         await this.maintainCache(async () => this.cache.remove((await this.sessions.current()).env));
     }

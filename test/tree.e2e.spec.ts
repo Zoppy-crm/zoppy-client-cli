@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
 import { cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
 
 describe('zoppy: comandos gerados do manifesto, cache e confirmação do servidor (sem TTY)', () => {
@@ -182,6 +182,21 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(JSON.parse(used.stdout)).toEqual({ activeCompany: { id: 'c0ffee00-0000-4000-8000-000000000002', name: 'Outra Loja' } });
         expect(after.code).toBe(0);
         expect(JSON.parse(whoami.stdout).activeCompany.name).toBe('Outra Loja');
+    });
+
+    it('T13 troca de empresa ainda em andamento: mostra a resposta, sai com 8 e esquece a empresa guardada', async () => {
+        await start({ persona: 'GLOBAL', slowTools: ['assume_company'] });
+        await runCli(['whoami'], env);
+        const stored = async (): Promise<unknown[]> =>
+            Object.values(JSON.parse(await readFile(join(dir, 'cache', 'manifest.json'), 'utf8')).companies ?? {});
+        const before = await stored();
+
+        const run = await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'], env);
+
+        expect(before).toHaveLength(1);
+        expect(run.code).toBe(8);
+        expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
+        expect(await stored()).toEqual([]);
     });
 
     it('T12 troca de empresa com o cache somente leitura: avisa e a ação seguinte vale para a empresa nova', async () => {

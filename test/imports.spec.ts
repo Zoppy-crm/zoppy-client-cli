@@ -6,7 +6,7 @@ import { buildContext } from '../src/commands/context.js';
 import { FollowDeps, Interruption } from '../src/commands/follow.js';
 import { importsUploadCommand } from '../src/commands/imports.js';
 import { CliError } from '../src/output/exit-codes.js';
-import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
 import { cliEnv, loginThroughBrowser } from './support/run-cli.js';
 
 function instantDeps(stopAfter = Infinity): FollowDeps {
@@ -80,5 +80,13 @@ describe('imports upload: fim da análise da planilha', () => {
         expect(error.message).toContain('rascunho draft-1 continua no servidor');
         expect(stdout).toBe('');
         expect(api.calls.filter((call) => call.name === 'get_import_mapping')).toHaveLength(1);
+    });
+
+    it('IM4 pedido de envio ainda em andamento: mostra a resposta, sai com 8 e não envia a planilha', async () => {
+        const { error, stdout } = await upload({ slowTools: ['request_upload_url'] }, instantDeps());
+
+        expect(error.exitCode).toBe(8);
+        expect(JSON.parse(stdout).data).toEqual(STILL_WRITING);
+        expect(api.calls.map((call) => call.name)).toEqual(['request_upload_url']);
     });
 });

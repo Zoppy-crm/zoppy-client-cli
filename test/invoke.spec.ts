@@ -23,11 +23,12 @@ const challenge = (confirmationId: string): ConfirmationRequiredError =>
 interface FakeState {
     calls: Array<string | undefined>;
     invalidated: number;
+    forgotten: number;
     observed: unknown[];
 }
 
 function fakeContext(answers: Array<ToolCallResult | Error>): { ctx: CommandContext; state: FakeState } {
-    const state: FakeState = { calls: [], invalidated: 0, observed: [] };
+    const state: FakeState = { calls: [], invalidated: 0, forgotten: 0, observed: [] };
     const ctx = {
         output: { json: true, quiet: true },
         mcp: {
@@ -41,7 +42,8 @@ function fakeContext(answers: Array<ToolCallResult | Error>): { ctx: CommandCont
         manifest: {
             activeCompany: async () => ({ id: 'c-1', name: 'Loja Exemplo' }),
             observeCompany: async (company: unknown) => void state.observed.push(company),
-            invalidate: async () => void (state.invalidated += 1)
+            invalidate: async () => void (state.invalidated += 1),
+            forgetCurrent: async () => void (state.forgotten += 1)
         }
     } as unknown as CommandContext;
     return { ctx, state };
@@ -102,5 +104,32 @@ describe('invokeTool', () => {
 
         expect(state.invalidated).toBe(1);
         expect(state.observed).toEqual([{ id: 'c-2', name: 'Outra Loja' }]);
+    });
+
+    it.each<[string, ToolCallResult | Error]>([
+        [
+            'ficou pendente',
+            {
+                data: { status: 'PROCESSING', message: 'Continua no servidor.', nextStep: 'Não repita o comando.' },
+                activeCompany: { id: 'c-1', name: 'Loja Exemplo' }
+            }
+        ],
+        ['perdeu a resposta', new CliError('Tempo esgotado.', 7)],
+        ['foi interrompida', new CliError('Interrompido.', 130)]
+    ])('I5 troca de empresa que %s: esquece a empresa guardada em vez de mostrar a antiga', async (_name, answer) => {
+        const { ctx, state } = fakeContext([answer]);
+
+        await invokeTool(ctx, tool('assume_company', 'live'), { companyId: 'c-2' }, true).catch(() => undefined);
+
+        expect(state.forgotten).toBe(1);
+        expect(state.observed).toEqual([]);
+    });
+
+    it('I6 troca de empresa recusada mantém a empresa guardada', async () => {
+        const { ctx, state } = fakeContext([new CliError('Empresa não encontrada.', 5)]);
+
+        await invokeTool(ctx, tool('assume_company', 'live'), { companyId: 'c-9' }, true).catch(() => undefined);
+
+        expect(state.forgotten).toBe(0);
     });
 });

@@ -3,8 +3,9 @@ import { CliError } from '../output/exit-codes.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
-import { followPoll, GET_TASK, pendingWrite, taskFailure, watchTask } from './follow.js';
+import { followPoll, GET_TASK, taskFailure, watchTask } from './follow.js';
 import { invokeTool } from './invoke.js';
+import { pendingWrite } from './pending.js';
 
 export async function toolsListCommand(ctx: CommandContext, options: { domain?: string; refresh?: boolean }): Promise<void> {
     const domain: string | undefined = options.domain;
@@ -71,10 +72,16 @@ export async function runToolCommand(
         if (failure) throw failure;
         return;
     }
-    const result: ToolCallResult = await followPoll(ctx, await invokeTool(ctx, tool, args, yes));
-    printResult(ctx, result);
+    const first: ToolCallResult = await invokeTool(ctx, tool, args, yes);
+    stopIfPending(ctx, tool, first);
+    printResult(ctx, await followPoll(ctx, first));
+}
+
+export function stopIfPending(ctx: CommandContext, tool: ToolManifestItem, result: ToolCallResult): void {
     const pending: CliError | undefined = pendingWrite(tool, result);
-    if (pending) throw pending;
+    if (!pending) return;
+    printResult(ctx, result);
+    throw pending;
 }
 
 export function printResult(ctx: CommandContext, result: ToolCallResult): void {

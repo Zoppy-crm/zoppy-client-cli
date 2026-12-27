@@ -137,7 +137,11 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
             exitCode: 8,
             message: `${STILL_WRITING.message} ${STILL_WRITING.nextStep}`
         });
-        expect(api.calls.filter((call) => call.confirmationId)).toHaveLength(1);
+        expect(run.stderr.split(STILL_WRITING.nextStep)).toHaveLength(2);
+        expect(api.calls).toEqual([
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-lenta' } },
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-lenta' }, confirmationId: 'conf-1' }
+        ]);
     });
 
     it.each([

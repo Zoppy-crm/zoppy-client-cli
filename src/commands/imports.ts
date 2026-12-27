@@ -8,7 +8,7 @@ import { CommandContext } from './context.js';
 import { terminalIo } from './confirm.js';
 import { defaultFollowDeps, FollowDeps, interrupted, Interruption } from './follow.js';
 import { invokeTool } from './invoke.js';
-import { printResult } from './tools.js';
+import { printResult, stopIfPending } from './tools.js';
 
 const REQUEST_UPLOAD_URL = 'request_upload_url';
 const GET_IMPORT_MAPPING = 'get_import_mapping';
@@ -26,7 +26,9 @@ interface UploadTicket {
 export async function importsUploadCommand(ctx: CommandContext, path: string, deps: FollowDeps = defaultFollowDeps): Promise<void> {
     const size: number = await fileSize(path);
     const ticketTool: ToolManifestItem = await ctx.manifest.find(REQUEST_UPLOAD_URL);
-    const ticket: UploadTicket = ticketOf(await invokeTool(ctx, ticketTool, {}, false));
+    const issued: ToolCallResult = await invokeTool(ctx, ticketTool, {}, false);
+    stopIfPending(ctx, ticketTool, issued);
+    const ticket: UploadTicket = ticketOf(issued);
     checkFile(path, size, ticket);
 
     printProgress(`Enviando ${basename(path)} (${size} bytes)...`, ctx.output);

@@ -1,5 +1,3 @@
-// Smoke of the real OS keychain (CI only: macOS `security`, Linux Secret Service). Uses the built dist and a temp
-// config dir, so the keychain item is unique to this run and is removed at the end.
 import assert from 'node:assert/strict';
 import console from 'node:console';
 import process from 'node:process';

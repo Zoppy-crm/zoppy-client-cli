@@ -44,6 +44,7 @@ O que não dá para deduzir lendo o código: por que ele é assim e o que quebra
 ## Acompanhamento e envio de planilha
 
 - **Ctrl+C não cancela o trabalho no servidor.** A CLI para de perguntar e sai com 130. Ao esperar um resultado, mostra o comando para buscá-lo; ao acompanhar uma tarefa, os comandos para pausar ou cancelar.
+- **Alteração que passa do prazo da API sai com 8, não com 0 nem 7.** Aos 50 s a API responde `PROCESSING` e a alteração continua no servidor: pode concluir ou falhar. Sair com 0 diria que gravou. Sair com 7 convidaria um script a repetir, e repetir pode gravar ou enviar duas vezes. A resposta vai para o stdout e o aviso para o stderr.
 - **O limite de 30 consultas ao esperar um resultado dá cerca de dez minutos**, porque cada consulta já espera até 20 s no servidor.
 - **O ticket de envio vale uma vez.** A CLI faz as mesmas conferências do servidor antes de gastá-lo. O envio tem até 300 s, para uma planilha de 25 MB em conexão lenta, o mesmo tempo que o ticket dura na API.
 

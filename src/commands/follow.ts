@@ -11,6 +11,8 @@ export const GET_TASK = 'get_task';
 const ACTIVE_STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'creating']);
 const SUCCESS_STATUSES: ReadonlySet<string> = new Set(['completed', 'created']);
 
+const PENDING_STATUS = 'PROCESSING';
+
 const MAX_TRANSIENT_FAILURES = 3;
 const MAX_POLL_ROUNDS = 30;
 const POLL_PAUSE_MS = 1_000;
@@ -194,6 +196,14 @@ export async function followPoll(
     } finally {
         interruption.dispose();
     }
+}
+
+export function pendingWrite(tool: ToolManifestItem, result: ToolCallResult): CliError | undefined {
+    if (tool.effect === 'read' || result.poll) return undefined;
+    const data = result.data as { status?: unknown; message?: unknown; nextStep?: unknown } | null | undefined;
+    if (data?.status !== PENDING_STATUS || typeof data.nextStep !== 'string') return undefined;
+    const message: string = typeof data.message === 'string' ? `${data.message} ` : '';
+    return new CliError(`${message}${data.nextStep}`, ExitCode.Pending);
 }
 
 function stoppedPolling(directive: NonNullable<ToolCallResult['poll']>): CliError {

@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
 import { SessionStore, StoreData } from '../src/auth/session-store.js';
 import { CliRun, cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
 
@@ -124,6 +124,20 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
             { name: 'accept_opportunity', args: { opportunityId: 'opp-1' } },
             { name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-1' }
         ]);
+    });
+
+    it('E7b alteração que passou do prazo da API: mostra a resposta, avisa para não repetir e sai com 8, sem chamar de novo', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-lenta', '--yes'], env);
+
+        expect(run.code).toBe(8);
+        expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
+        expect(JSON.parse(run.stderr.trim().split('\n').at(-1) ?? '').error).toMatchObject({
+            exitCode: 8,
+            message: `${STILL_WRITING.message} ${STILL_WRITING.nextStep}`
+        });
+        expect(api.calls.filter((call) => call.confirmationId)).toHaveLength(1);
     });
 
     it.each([

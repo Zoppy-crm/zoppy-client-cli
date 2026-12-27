@@ -132,17 +132,18 @@ No terminal, a pergunta mostra a empresa ativa (a última vista pela CLI). Algum
 
 ### Códigos de saída
 
-| Código | Significado                                              |
-| ------ | -------------------------------------------------------- |
-| 0      | sucesso                                                  |
-| 1      | erro genérico                                            |
-| 2      | argumento ou schema inválido (400/413/422)               |
-| 3      | não autenticado ou sessão expirada (401)                 |
-| 4      | sem permissão (403) ou confirmação `--yes` ausente       |
-| 5      | não encontrado (404)                                     |
-| 6      | conflito (409)                                           |
-| 7      | erro transitório ou de rede (429/5xx)                    |
-| 130    | Ctrl+C no `--watch`, no `poll` ou na análise da planilha |
+| Código | Significado                                                                 |
+| ------ | --------------------------------------------------------------------------- |
+| 0      | sucesso                                                                     |
+| 1      | erro genérico                                                               |
+| 2      | argumento ou schema inválido (400/413/422)                                  |
+| 3      | não autenticado ou sessão expirada (401)                                    |
+| 4      | sem permissão (403) ou confirmação `--yes` ausente                          |
+| 5      | não encontrado (404)                                                        |
+| 6      | conflito (409)                                                              |
+| 7      | erro transitório ou de rede (429/5xx)                                       |
+| 8      | alteração ainda em andamento no servidor: confira o estado antes de repetir |
+| 130    | Ctrl+C no `--watch`, no `poll` ou na análise da planilha                    |
 
 ### Sessão
 

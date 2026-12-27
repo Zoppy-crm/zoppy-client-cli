@@ -1,8 +1,9 @@
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
+import { CliError } from '../output/exit-codes.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
-import { followPoll, GET_TASK, taskFailure, watchTask } from './follow.js';
+import { followPoll, GET_TASK, pendingWrite, taskFailure, watchTask } from './follow.js';
 import { invokeTool } from './invoke.js';
 
 export async function toolsListCommand(ctx: CommandContext, options: { domain?: string; refresh?: boolean }): Promise<void> {
@@ -70,7 +71,10 @@ export async function runToolCommand(
         if (failure) throw failure;
         return;
     }
-    printResult(ctx, await followPoll(ctx, await invokeTool(ctx, tool, args, yes)));
+    const result: ToolCallResult = await followPoll(ctx, await invokeTool(ctx, tool, args, yes));
+    printResult(ctx, result);
+    const pending: CliError | undefined = pendingWrite(tool, result);
+    if (pending) throw pending;
 }
 
 export function printResult(ctx: CommandContext, result: ToolCallResult): void {

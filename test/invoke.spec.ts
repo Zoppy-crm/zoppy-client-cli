@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { ConfirmationRequiredError, ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ConfirmationRequiredError, McpClient, ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
+import { SessionManager } from '../src/auth/session-manager.js';
+import { Session, SessionStore, StoreData } from '../src/auth/session-store.js';
 import { ConfirmIo } from '../src/commands/confirm.js';
 import { CommandContext } from '../src/commands/context.js';
 import { invokeTool } from '../src/commands/invoke.js';
+import { ManifestCache } from '../src/manifest/manifest-cache.js';
+import { ManifestService } from '../src/manifest/manifest-service.js';
 import { CliError } from '../src/output/exit-codes.js';
 
 const tool = (name: string, effect: ToolManifestItem['effect']): ToolManifestItem => ({
@@ -166,5 +173,98 @@ describe('invokeTool', () => {
         await invokeTool(ctx, tool('create_segment', 'draft'), {}, true);
 
         expect(state.forgotten).toBe(0);
+    });
+});
+
+describe('invokeTool com o login refeito em outro terminal', () => {
+    let dir: string;
+    let data: StoreData;
+    let calls: number;
+    let warnings: string[];
+
+    const relogin = (): void => void (data.sessions.prod = { env: 'prod', clientId: 'dcr_outro' } as Session);
+
+    const contextAnswering = async (answer: () => ToolCallResult): Promise<CommandContext> => {
+        const sessions = new SessionManager({ read: async () => data } as unknown as SessionStore, undefined);
+        const mcp = { callTool: async () => ((calls += 1), answer()) } as unknown as McpClient;
+        const manifest = new ManifestService(
+            new ManifestCache(dir),
+            mcp,
+            sessions,
+            Date.now,
+            (message: string) => void warnings.push(message)
+        );
+        await manifest.observeCompany({ id: 'c-1', name: 'Loja Exemplo' });
+        return { output: { json: true, quiet: true }, mcp, manifest, sessions } as unknown as CommandContext;
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-invoke-'));
+        data = { activeEnv: 'prod', sessions: { prod: { env: 'prod', clientId: 'dcr_1' } as Session } };
+        calls = 0;
+        warnings = [];
+    });
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('I9 antes da pergunta do efeito: para com 6 sem perguntar e sem chamar', async () => {
+        const ctx = await contextAnswering(() => ok);
+        const io = terminal('n');
+        relogin();
+
+        const error = await invokeTool(ctx, tool('accept_opportunity', 'live'), {}, false, io).catch((e: unknown) => e);
+
+        expect((error as CliError).exitCode).toBe(6);
+        expect([io.questions, calls]).toEqual([[], 0]);
+    });
+
+    it.each([false, true])('I10 enquanto o servidor prepara a confirmação (--yes: %s): para com 6 sem perguntar', async (yes: boolean) => {
+        const ctx = await contextAnswering(() => {
+            relogin();
+            throw challenge('conf-1');
+        });
+        const io = terminal('n');
+
+        const error = await invokeTool(ctx, tool('update_workflow', 'draft'), {}, yes, io).catch((e: unknown) => e);
+
+        expect((error as CliError).exitCode).toBe(6);
+        expect([io.questions, calls]).toEqual([[], 1]);
+    });
+
+    it('I11 enquanto a resposta chega: devolve a resposta, sem aviso de cache e sem gravar a empresa no login novo', async () => {
+        const ctx = await contextAnswering(() => {
+            relogin();
+            return { ...ok, activeCompany: { id: 'c-2', name: 'Outra Loja' } };
+        });
+
+        const result = await invokeTool(ctx, tool('create_segment', 'draft'), {}, false);
+
+        expect(result.data).toEqual({ ok: true });
+        expect(warnings).toEqual([]);
+        expect(await new ManifestCache(dir).readCompany('prod')).toEqual({ clientId: 'dcr_1', id: 'c-1', name: 'Loja Exemplo' });
+    });
+
+    it('I12 enquanto a chamada falha porque a tool sumiu: a saída continua 5, sem aviso de cache', async () => {
+        const ctx = await contextAnswering(() => {
+            relogin();
+            throw new CliError('Tool não existe.', 5, { errorType: 'MCP_TOOL_NOT_FOUND' });
+        });
+
+        const error = await invokeTool(ctx, tool('create_segment', 'draft'), {}, false).catch((e: unknown) => e);
+
+        expect((error as CliError).exitCode).toBe(5);
+        expect(warnings).toEqual([]);
+    });
+
+    it('I13 enquanto a pessoa responde à troca de empresa: para com 6 sem enviar e sem aviso de cache', async () => {
+        const ctx = await contextAnswering(() => ok);
+        const io: ConfirmIo = { interactive: true, ask: async () => (relogin(), 's') };
+
+        const error = await invokeTool(ctx, tool('assume_company', 'live'), { companyId: 'c-2' }, false, io).catch((e: unknown) => e);
+
+        expect((error as CliError).exitCode).toBe(6);
+        expect([calls, warnings]).toEqual([0, []]);
     });
 });

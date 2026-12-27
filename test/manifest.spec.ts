@@ -6,7 +6,7 @@ import { McpClient, ToolManifestItem } from '../src/api/mcp-client.js';
 import { SessionManager } from '../src/auth/session-manager.js';
 import { Session } from '../src/auth/session-store.js';
 import { ManifestCache, ManifestEntry } from '../src/manifest/manifest-cache.js';
-import { MANIFEST_TTL_MS, ManifestService } from '../src/manifest/manifest-service.js';
+import { ActiveCompany, MANIFEST_TTL_MS, ManifestService } from '../src/manifest/manifest-service.js';
 import { CliError } from '../src/output/exit-codes.js';
 
 const tool: ToolManifestItem = {
@@ -49,6 +49,7 @@ describe('ManifestService', () => {
     });
 
     it('M1 reaproveita o cache e relê ao vencer o TTL', async () => {
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await service.tools();
         await service.tools();
         clock += MANIFEST_TTL_MS;
@@ -58,8 +59,10 @@ describe('ManifestService', () => {
     });
 
     it('M2 relê quando muda o login (client), o escopo ou a api', async () => {
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await service.tools();
         session = { ...session, clientId: 'dcr_2' };
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await service.tools();
         session = { ...session, scope: 'mcp:operate segments:write' };
         await service.tools();
@@ -69,7 +72,7 @@ describe('ManifestService', () => {
         expect(fetches).toBe(4);
     });
 
-    it('M3 a empresa ativa vista nas respostas fica gravada; a primeira vista e cada troca derrubam o catálogo, a repetida não', async () => {
+    it('M3 a empresa ativa vista nas respostas fica gravada; a primeira vista e cada troca fazem o catálogo ser relido, a repetida não', async () => {
         await service.tools();
         await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await service.tools();
@@ -123,10 +126,16 @@ describe('ManifestService', () => {
         const company = { clientId: 'dcr_1', id: 'c-1', name: 'Loja Um' };
         await cache.writeCompany('localhost:3000', company);
         await cache.writeCompany('localhost:4000', { ...company, id: 'c-2' });
+        session = { ...session, env: 'localhost:3000' };
+        await service.tools();
+        session = { ...session, env: 'localhost:4000' };
+        await service.tools();
         await cache.forget('localhost:4000');
 
         expect(await cache.readCompany('localhost:3000')).toEqual(company);
+        expect((await cache.read('localhost:3000'))?.key.env).toBe('localhost:3000');
         expect(await cache.readCompany('localhost:4000')).toBeUndefined();
+        expect(await cache.read('localhost:4000')).toBeUndefined();
     });
 
     it.each(['', '{', 'null'])('M11 arquivo de cache estragado (%j) vale como vazio', async (content: string) => {
@@ -142,6 +151,60 @@ describe('ManifestService', () => {
         const stopped = new ManifestService(new ManifestCache(dir), {} as McpClient, relogged as unknown as SessionManager);
 
         await expect(stopped.activeCompany()).rejects.toMatchObject({ exitCode: 6 });
+    });
+
+    it.each<[string, ActiveCompany | null | undefined]>([
+        ['sem empresa vista', undefined],
+        ['sem empresa ativa', null],
+        ['com a empresa anterior', { id: 'c-1', name: 'Loja Um' }]
+    ])('M13 gravação suspensa do catálogo lido %s termina depois da troca de empresa: ele é relido', async (_name, before) => {
+        const old: ToolManifestItem = { ...tool, name: 'da_empresa_anterior' };
+        let suspended: () => void = () => undefined;
+        let resume: () => void = () => undefined;
+        const reachedWrite = new Promise<void>((resolve) => (suspended = resolve));
+        const released = new Promise<void>((resolve) => (resume = resolve));
+        class SuspendedCache extends ManifestCache {
+            public override async write(env: string, entry: ManifestEntry): Promise<void> {
+                suspended();
+                await released;
+                await super.write(env, entry);
+            }
+        }
+        const sessions = { current: async () => session } as unknown as SessionManager;
+        const other = new ManifestService(new SuspendedCache(dir), { listTools: async () => [old] } as unknown as McpClient, sessions);
+        if (before !== undefined) await service.observeCompany(before);
+
+        const reading = other.tools();
+        await reachedWrite;
+        await service.forgetCurrent();
+        await service.observeCompany({ id: 'c-2', name: 'Loja Dois' });
+        resume();
+        await reading;
+
+        expect((await new ManifestCache(dir).read('prod'))?.tools).toEqual([old]);
+        expect(await service.cachedTools()).toBeUndefined();
+        expect(await service.tools()).toEqual([tool]);
+        expect(await service.cachedTools()).toEqual([tool]);
+    });
+
+    it('M14 catálogo guardado sem a empresa é relido', async () => {
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await service.tools();
+        const cache = new ManifestCache(dir);
+        const entry = (await cache.read('prod')) as ManifestEntry;
+        await cache.write('prod', { ...entry, companyId: undefined });
+
+        await service.tools();
+
+        expect(fetches).toBe(2);
+    });
+
+    it('M15 enquanto a empresa não é conhecida, o catálogo guardado não vale', async () => {
+        await service.tools();
+        await service.tools();
+
+        expect(await service.cachedTools()).toBeUndefined();
+        expect(fetches).toBe(2);
     });
 
     it('M4 cachedTools não busca na rede', async () => {

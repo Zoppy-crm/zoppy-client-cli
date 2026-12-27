@@ -6,7 +6,7 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
 import { CommandContext } from './context.js';
 import { terminalIo } from './confirm.js';
-import { defaultFollowDeps, FollowDeps, interrupted, Interruption } from './follow.js';
+import { defaultFollowDeps, FollowDeps, interrupted, Interruption, stoppedWithResult } from './follow.js';
 import { invokeTool } from './invoke.js';
 import { printResult, stopIfPending } from './tools.js';
 
@@ -31,10 +31,10 @@ export async function importsUploadCommand(ctx: CommandContext, path: string, de
     const ticket: UploadTicket = ticketOf(issued);
     checkFile(path, size, ticket);
 
-    printProgress(`Enviando ${basename(path)} (${size} bytes)...`, ctx.output);
     const form: FormData = new FormData();
     form.append('file', new Blob([await readFile(path)]), basename(path));
     await ctx.sessions.current();
+    printProgress(`Enviando ${basename(path)} (${size} bytes)...`, ctx.output);
     const response: HttpResponse = await request(ticket.uploadUrl, {
         method: 'POST',
         headers: { authorization: `Ticket ${ticket.ticket}` },
@@ -53,8 +53,9 @@ export async function importsUploadCommand(ctx: CommandContext, path: string, de
         printResult(ctx, { data: { draftId }, activeCompany: null });
         return;
     }
-    const mapping: ToolCallResult = await waitForMapping(ctx, mappingTool, draftId, deps);
+    const { mapping, stopped } = await waitForMapping(ctx, mappingTool, draftId, deps);
     printResult(ctx, mapping);
+    if (stopped) throw stoppedWithResult();
     if (statusOf(mapping) === 'FAILED') {
         throw new CliError(
             `A análise da planilha falhou (rascunho ${draftId}). Corrija a planilha e envie de novo; detalhes: ${mappingCommand(draftId)}`,
@@ -92,7 +93,12 @@ function checkFile(path: string, size: number, ticket: UploadTicket): void {
     }
 }
 
-async function waitForMapping(ctx: CommandContext, tool: ToolManifestItem, draftId: string, deps: FollowDeps): Promise<ToolCallResult> {
+async function waitForMapping(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    draftId: string,
+    deps: FollowDeps
+): Promise<{ mapping: ToolCallResult; stopped: boolean }> {
     const interruption: Interruption = deps.interruption();
     const read = (): Promise<ToolCallResult> =>
         invokeTool(ctx, tool, { draftId }, false, terminalIo(), interruption.abort).catch((error: unknown) => {
@@ -102,6 +108,7 @@ async function waitForMapping(ctx: CommandContext, tool: ToolManifestItem, draft
     try {
         let result: ToolCallResult = await read();
         for (let round = 1; statusOf(result) === 'ANALYZING'; round += 1) {
+            if (interruption.stopped) throw stoppedWaiting(draftId);
             if (round >= MAX_MAPPING_ROUNDS) {
                 throw new CliError(
                     `A planilha ainda está em análise (rascunho ${draftId}). Consulte mais tarde com: ${mappingCommand(draftId)}`,
@@ -114,7 +121,7 @@ async function waitForMapping(ctx: CommandContext, tool: ToolManifestItem, draft
             if (interruption.stopped) throw stoppedWaiting(draftId);
             result = await read();
         }
-        return result;
+        return { mapping: result, stopped: interruption.stopped };
     } finally {
         interruption.dispose();
     }

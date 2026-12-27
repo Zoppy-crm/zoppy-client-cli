@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildContext, CommandContext } from '../src/commands/context.js';
-import { FollowDeps, Interruption } from '../src/commands/follow.js';
+import { defaultFollowDeps, FollowDeps, Interruption } from '../src/commands/follow.js';
 import { importsUploadCommand } from '../src/commands/imports.js';
 import { CliError } from '../src/output/exit-codes.js';
 import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
@@ -25,6 +25,11 @@ function instantDeps(stopAfter = Infinity): FollowDeps {
     };
 }
 
+const interruptAfter =
+    (last: number) =>
+    (reads: number): void =>
+        void (reads === last && process.emit('SIGINT'));
+
 describe('imports upload: fim da análise da planilha', () => {
     let api: FakeZoppyApi;
     let dir: string;
@@ -33,15 +38,23 @@ describe('imports upload: fim da análise da planilha', () => {
     const upload = async (
         options: FakeOptions,
         deps: FollowDeps,
-        afterTicket: (env: NodeJS.ProcessEnv) => Promise<unknown> = async () => undefined
-    ): Promise<{ error: CliError; stdout: string }> => {
+        afterTicket: (env: NodeJS.ProcessEnv) => Promise<unknown> = async () => undefined,
+        onObserved: (mappingReads: number) => void = () => undefined
+    ): Promise<{ error: CliError; stdout: string; stderr: string }> => {
         api = await startFakeZoppyApi(options);
         const env: NodeJS.ProcessEnv = cliEnv(dir, api);
         await loginThroughBrowser(env);
         vi.stubEnv('HOME', dir);
         let stdout = '';
         vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stdout += String(chunk)), true));
-        const ctx: CommandContext = buildContext({ json: true, quiet: true }, env);
+        let stderr = '';
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stderr += String(chunk)), true));
+        const ctx: CommandContext = buildContext({ json: true }, env);
+        const observe = ctx.manifest.observeCompany.bind(ctx.manifest);
+        vi.spyOn(ctx.manifest, 'observeCompany').mockImplementation(async (company) => {
+            await observe(company);
+            onObserved(api.calls.filter((call) => call.name === 'get_import_mapping').length);
+        });
         const callTool = ctx.mcp.callTool.bind(ctx.mcp);
         vi.spyOn(ctx.mcp, 'callTool').mockImplementation(async (...args: Parameters<typeof callTool>) => {
             const result = await callTool(...args);
@@ -51,7 +64,7 @@ describe('imports upload: fim da análise da planilha', () => {
         const error: unknown = await importsUploadCommand(ctx, sheet, deps).catch((caught: unknown) => caught);
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
-        return { error: error as CliError, stdout };
+        return { error: error as CliError, stdout, stderr };
     };
 
     beforeEach(async () => {
@@ -101,11 +114,42 @@ describe('imports upload: fim da análise da planilha', () => {
     });
 
     it('IM5 login refeito em outro terminal depois do pedido de envio: para com 6 e a planilha não sai', async () => {
-        const { error } = await upload({}, instantDeps(), loginThroughBrowser);
+        const { error, stderr } = await upload({}, instantDeps(), loginThroughBrowser);
 
         expect(error.exitCode).toBe(6);
+        expect(stderr).toBe('');
         expect(error.message).toContain('O login mudou em outro terminal');
         expect(api.calls.map((call) => call.name)).toEqual(['request_upload_url']);
         expect(api.uploads).toEqual([]);
+    });
+
+    it.each<[string, 'READY' | 'FAILED', number]>([
+        ['mapeamento pronto', 'READY', 2],
+        ['análise que falhou', 'FAILED', 2]
+    ])('IM6 Ctrl+C quando a última leitura já respondeu (%s): mostra o resultado e sai com 130', async (_name, mapping, last) => {
+        const { error, stdout } = await upload({ mapping }, defaultFollowDeps, undefined, interruptAfter(last));
+
+        expect(error.exitCode).toBe(130);
+        expect(JSON.parse(stdout).data).toMatchObject({ draftId: 'draft-1', status: mapping });
+    });
+
+    it('IM7 Ctrl+C na última rodada com a análise em andamento: sai com 130, não com 7', async () => {
+        let stopped = false;
+        const deps: FollowDeps = {
+            ...instantDeps(),
+            interruption: () => ({
+                get stopped(): boolean {
+                    return stopped;
+                },
+                signal: new Promise<void>(() => undefined),
+                abort: new AbortController().signal,
+                dispose: (): void => undefined
+            })
+        };
+
+        const { error, stdout } = await upload({ mapping: 'ANALYZING' }, deps, undefined, (reads) => void (stopped = reads === 30));
+
+        expect(error.exitCode).toBe(130);
+        expect(stdout).toBe('');
     });
 });

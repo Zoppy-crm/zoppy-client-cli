@@ -259,6 +259,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
 
     it('T11 ajuda sem comando não acessa a rede e lista os grupos do catálogo em cache', async () => {
         await start();
+        await runCli(['whoami'], env);
         await runCli(['tools', 'list'], env);
         const reads = api.manifestReads();
 

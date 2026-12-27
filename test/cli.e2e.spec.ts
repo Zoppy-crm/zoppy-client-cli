@@ -260,9 +260,9 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
     describe('cache do catálogo que não grava', () => {
         const cache = (): string => join(dir, 'cache');
 
-        const readOnlyCache = async (): Promise<void> => {
+        const readOnlyCache = async (before: string[][] = [['tools', 'list']]): Promise<void> => {
             await loginThroughBrowser(env);
-            await runCli(['tools', 'list'], env);
+            for (const args of before) await runCli(args, env);
             await chmod(cache(), 0o500);
         };
 
@@ -297,7 +297,7 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         });
 
         it('E37 tool que sumiu do servidor mantém o exit 5 quando o cache não pode ser limpo', async () => {
-            await readOnlyCache();
+            await readOnlyCache([['whoami'], ['tools', 'list']]);
             api.removeTool('list');
 
             const run = await runCli(['call', 'list'], env);

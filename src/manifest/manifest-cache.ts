@@ -12,6 +12,7 @@ export interface ManifestKey {
 
 export interface ManifestEntry {
     key: ManifestKey;
+    companyId?: string | null;
     fetchedAt: number;
     tools: ToolManifestItem[];
 }

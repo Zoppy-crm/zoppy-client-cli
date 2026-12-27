@@ -28,9 +28,7 @@ export class ManifestService {
 
     public async cachedTools(): Promise<ToolManifestItem[] | undefined> {
         try {
-            const session: Session = await this.sessions.current();
-            const entry: ManifestEntry | undefined = await this.cache.read(session.env);
-            return entry && this.isFresh(entry, keyOf(session)) ? entry.tools : undefined;
+            return await this.freshTools(await this.sessions.current());
         } catch {
             return undefined;
         }
@@ -38,13 +36,11 @@ export class ManifestService {
 
     public async tools(options: { refresh?: boolean } = {}): Promise<ToolManifestItem[]> {
         const session: Session = await this.sessions.current();
-        const key: ManifestKey = keyOf(session);
-        if (!options.refresh) {
-            const entry: ManifestEntry | undefined = await this.cache.read(session.env);
-            if (entry && this.isFresh(entry, key)) return entry.tools;
-        }
+        const cached: ToolManifestItem[] | undefined = options.refresh ? undefined : await this.freshTools(session);
+        if (cached) return cached;
+        const companyId: string | null | undefined = (await this.storedCompany(session))?.id;
         const tools: ToolManifestItem[] = (await this.mcp.listTools()).map(withoutHiddenProperties);
-        await this.maintainCache(() => this.cache.write(session.env, { key, fetchedAt: this.now(), tools }));
+        await this.maintainCache(() => this.cache.write(session.env, { key: keyOf(session), companyId, fetchedAt: this.now(), tools }));
         return tools;
     }
 
@@ -66,15 +62,22 @@ export class ManifestService {
     }
 
     public async forgetCurrent(): Promise<void> {
-        await this.maintainCache(async () => this.cache.forget((await this.sessions.current()).env));
+        await this.forget((await this.sessions.current()).env);
     }
 
     public async invalidate(): Promise<void> {
-        await this.maintainCache(async () => this.cache.remove((await this.sessions.current()).env));
+        const session: Session | undefined = await this.sameLogin();
+        if (session) await this.maintainCache(() => this.cache.remove(session.env));
     }
 
     public async observeCompany(company: ActiveCompany | null): Promise<void> {
-        await this.maintainCache(() => this.recordCompany(company));
+        const session: Session | undefined = await this.sameLogin();
+        if (!session) return;
+        const seen: StoredCompany | undefined = await this.storedCompany(session);
+        const id: string | null = company?.id ?? null;
+        const name: string | null = company?.name ?? null;
+        if (seen?.id === id && seen.name === name) return;
+        await this.maintainCache(() => this.cache.writeCompany(session.env, { clientId: session.clientId, id, name }));
     }
 
     public async activeCompany(): Promise<ActiveCompany | null | undefined> {
@@ -83,14 +86,15 @@ export class ManifestService {
         return seen.id === null ? null : { id: seen.id, name: seen.name ?? seen.id };
     }
 
-    private async recordCompany(company: ActiveCompany | null): Promise<void> {
-        const session: Session = await this.sessions.current();
-        const seen: StoredCompany | undefined = await this.storedCompany(session);
-        const id: string | null = company?.id ?? null;
-        const name: string | null = company?.name ?? null;
-        if (seen?.id !== id) await this.cache.remove(session.env);
-        if (seen?.id === id && seen.name === name) return;
-        await this.cache.writeCompany(session.env, { clientId: session.clientId, id, name });
+    private sameLogin(): Promise<Session | undefined> {
+        return this.sessions.current().catch(() => undefined);
+    }
+
+    private async freshTools(session: Session): Promise<ToolManifestItem[] | undefined> {
+        const entry: ManifestEntry | undefined = await this.cache.read(session.env);
+        const company: StoredCompany | undefined = await this.storedCompany(session);
+        if (!entry || !company || entry.companyId !== company.id || !sameKey(entry.key, keyOf(session))) return undefined;
+        return this.now() - entry.fetchedAt < MANIFEST_TTL_MS && Array.isArray(entry.tools) ? entry.tools : undefined;
     }
 
     private async storedCompany(session: Session): Promise<StoredCompany | undefined> {
@@ -113,10 +117,6 @@ export class ManifestService {
         this.warn(
             `Aviso: o cache local do catálogo não foi atualizado (${reason}). A empresa ativa mostrada nas confirmações pode estar desatualizada; confira com "zoppy whoami".`
         );
-    }
-
-    private isFresh(entry: ManifestEntry, key: ManifestKey): boolean {
-        return sameKey(entry.key, key) && this.now() - entry.fetchedAt < MANIFEST_TTL_MS && Array.isArray(entry.tools);
     }
 }
 

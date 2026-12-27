@@ -86,7 +86,7 @@ export async function watchTask(
     args: Record<string, unknown>,
     intervalSeconds: number,
     deps: FollowDeps = defaultFollowDeps
-): Promise<{ result: ToolCallResult; task: TaskView }> {
+): Promise<{ result: ToolCallResult; task: TaskView; stopped: boolean }> {
     const interruption: Interruption = deps.interruption();
     let lastLine = '';
     let failures = 0;
@@ -106,7 +106,7 @@ export async function watchTask(
                 const line: string = progressLine(task);
                 if (line !== lastLine) printProgress(line, ctx.output);
                 lastLine = line;
-                if (!ACTIVE_STATUSES.has(task.status.toLowerCase())) return { result, task };
+                if (!ACTIVE_STATUSES.has(task.status.toLowerCase())) return { result, task, stopped: interruption.stopped };
             }
             if (!interruption.stopped) await deps.sleep(intervalSeconds * 1000, interruption);
             if (interruption.stopped) throw stoppedWatching(String(args.taskId ?? ''));
@@ -156,9 +156,9 @@ export async function followPoll(
     ctx: CommandContext,
     first: ToolCallResult,
     deps: FollowDeps = defaultFollowDeps
-): Promise<ToolCallResult> {
+): Promise<{ result: ToolCallResult; stopped: boolean }> {
     let result: ToolCallResult = first;
-    if (!result.poll) return result;
+    if (!result.poll) return { result, stopped: false };
     const interruption: Interruption = deps.interruption();
     let failures = 0;
     try {
@@ -190,10 +190,14 @@ export async function followPoll(
             }
             if (interruption.stopped && result.poll) throw stoppedPolling(result.poll);
         }
-        return result;
+        return { result, stopped: interruption.stopped };
     } finally {
         interruption.dispose();
     }
+}
+
+export function stoppedWithResult(): CliError {
+    return new CliError('Interrompido quando o resultado final já tinha chegado; ele está na saída.', ExitCode.Interrupted);
 }
 
 function stoppedPolling(directive: NonNullable<ToolCallResult['poll']>): CliError {

@@ -154,6 +154,8 @@ describe('invokeTool', () => {
         expect(no.questions).toHaveLength(1);
         expect(refused.state.calls).toEqual([undefined]);
         expect(refused.state.observed).toEqual([]);
+        expect(refused.state.forgottenBeforeCall).toEqual([1]);
+        expect(accepted.state.forgottenBeforeCall).toEqual([1, 2]);
         expect(accepted.state.calls).toEqual([undefined, 'conf-1']);
         expect(accepted.state.observed).toEqual([{ id: 'c-2', name: 'Outra Loja' }]);
     });

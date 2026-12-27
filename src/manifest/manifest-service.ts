@@ -78,13 +78,9 @@ export class ManifestService {
     }
 
     public async activeCompany(): Promise<ActiveCompany | null | undefined> {
-        try {
-            const seen: StoredCompany | undefined = await this.storedCompany(await this.sessions.current());
-            if (!seen) return undefined;
-            return seen.id === null ? null : { id: seen.id, name: seen.name ?? seen.id };
-        } catch {
-            return undefined;
-        }
+        const seen: StoredCompany | undefined = await this.storedCompany(await this.sessions.current());
+        if (!seen) return undefined;
+        return seen.id === null ? null : { id: seen.id, name: seen.name ?? seen.id };
     }
 
     private async recordCompany(company: ActiveCompany | null): Promise<void> {

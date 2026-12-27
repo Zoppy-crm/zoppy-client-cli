@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { McpClient, ToolManifestItem } from '../src/api/mcp-client.js';
 import { SessionManager } from '../src/auth/session-manager.js';
 import { Session } from '../src/auth/session-store.js';
-import { ManifestCache } from '../src/manifest/manifest-cache.js';
+import { ManifestCache, ManifestEntry } from '../src/manifest/manifest-cache.js';
 import { MANIFEST_TTL_MS, ManifestService } from '../src/manifest/manifest-service.js';
+import { CliError } from '../src/output/exit-codes.js';
 
 const tool: ToolManifestItem = {
     name: 'whoami',
@@ -104,6 +105,43 @@ describe('ManifestService', () => {
         await service.tools();
 
         expect(fetches).toBe(2);
+    });
+
+    it('M9 catálogo lido por outro comando não traz de volta a empresa esquecida', async () => {
+        const other = new ManifestCache(dir);
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await service.tools();
+        const entry = (await other.read('prod')) as ManifestEntry;
+
+        await Promise.all([service.forgetCurrent(), other.write('prod', entry)]);
+
+        expect(await service.activeCompany()).toBeUndefined();
+    });
+
+    it('M10 ambientes diferentes não se misturam, mesmo com porta no nome', async () => {
+        const cache = new ManifestCache(dir);
+        const company = { clientId: 'dcr_1', id: 'c-1', name: 'Loja Um' };
+        await cache.writeCompany('localhost:3000', company);
+        await cache.writeCompany('localhost:4000', { ...company, id: 'c-2' });
+        await cache.forget('localhost:4000');
+
+        expect(await cache.readCompany('localhost:3000')).toEqual(company);
+        expect(await cache.readCompany('localhost:4000')).toBeUndefined();
+    });
+
+    it.each(['', '{', 'null'])('M11 arquivo de cache estragado (%j) vale como vazio', async (content: string) => {
+        await writeFile(join(dir, 'manifest-prod.json'), content);
+        await writeFile(join(dir, 'company-prod.json'), content);
+
+        expect(await service.activeCompany()).toBeUndefined();
+        expect(await service.tools()).toEqual([tool]);
+    });
+
+    it('M12 login refeito em outro terminal: ler a empresa repassa o erro em vez de seguir sem ela', async () => {
+        const relogged = { current: async (): Promise<Session> => Promise.reject(new CliError('O login mudou em outro terminal.', 6)) };
+        const stopped = new ManifestService(new ManifestCache(dir), {} as McpClient, relogged as unknown as SessionManager);
+
+        await expect(stopped.activeCompany()).rejects.toMatchObject({ exitCode: 6 });
     });
 
     it('M4 cachedTools não busca na rede', async () => {

@@ -172,7 +172,7 @@ export async function followPoll(
             printProgress(`Aguardando o resultado (${String(directive.arguments.job ?? directive.tool)})...`, ctx.output);
             await deps.sleep(POLL_PAUSE_MS, interruption);
             if (interruption.stopped) throw stoppedPolling(directive);
-            const tool: ToolManifestItem = (await ctx.manifest.lookup((item: ToolManifestItem) => item.name === directive.tool)) ?? {
+            const tool: ToolManifestItem = {
                 name: directive.tool,
                 domain: 'jobs',
                 cliPath: 'jobs.poll',

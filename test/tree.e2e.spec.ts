@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -145,9 +145,13 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(afterRefresh).toBe(3);
         expect(gone.code).toBe(5);
         expect(api.manifestReads()).toBe(4);
-        const cacheFile = join(dir, 'cache', 'manifest.json');
-        expect((await stat(cacheFile)).mode & 0o777).toBe(0o600);
-        expect(await readFile(cacheFile, 'utf8')).not.toContain('zoauth_');
+        const cached = await readdir(join(dir, 'cache'));
+        expect(cached.sort()).toEqual(['company-custom.json', 'manifest-custom.json']);
+        for (const name of cached) {
+            const cacheFile = join(dir, 'cache', name);
+            expect((await stat(cacheFile)).mode & 0o777).toBe(0o600);
+            expect(await readFile(cacheFile, 'utf8')).not.toContain('zoauth_');
+        }
     });
 
     it('T8 número inválido em flag tipada sai com 2 sem chamar a api', async () => {
@@ -195,24 +199,26 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         await start({ persona: 'GLOBAL', [behavior]: affected });
         await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000001', '--yes'], env);
         await runCli(['tools', 'list'], env);
-        const stored = async (): Promise<{ entries: object; companies?: Record<string, { name: string }> }> =>
-            JSON.parse(await readFile(join(dir, 'cache', 'manifest.json'), 'utf8'));
+        const stored = async (): Promise<string[]> => (await readdir(join(dir, 'cache'))).sort();
         const before = await stored();
+        const company = JSON.parse(await readFile(join(dir, 'cache', 'company-custom.json'), 'utf8'));
         affected.push('assume_company');
 
         const args = ['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'];
         const run = code === null ? await runCliInterrupted(args, env, () => api.hangingCalls() > 0) : await runCli(args, env);
         const after = await stored();
 
-        expect(Object.values(before.companies ?? {}).map((company) => company.name)).toEqual(['Loja Exemplo']);
-        expect(Object.keys(before.entries)).toHaveLength(1);
+        expect(company.name).toBe('Loja Exemplo');
+        expect(before).toEqual(['company-custom.json', 'manifest-custom.json']);
         if (code !== null) expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
         expect(run.code).toBe(code ?? -1);
-        expect(after.companies ?? {}).toEqual({});
-        expect(after.entries).toEqual({});
+        expect(after).toEqual([]);
     });
 
-    it('T15 novo login em outro terminal enquanto o atalho espera o stdin: para com 6 e nada é enviado', async () => {
+    it.each([
+        ['o atalho', ['segments', 'create', '--input', '-']],
+        ['o zoppy call', ['call', 'create_segment', '--input', '-']]
+    ])('T15 novo login em outro terminal enquanto %s espera o stdin: para com 6 e nada é enviado', async (_name, args) => {
         await start();
         const relogin = async (): Promise<string> => {
             await vi.waitFor(() => expect(api.manifestReads()).toBe(1), { timeout: 10_000 });
@@ -220,7 +226,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
             return '{"name":"VIP"}';
         };
 
-        const run = await runCli(['segments', 'create', '--input', '-'], env, relogin());
+        const run = await runCli(args, env, relogin());
 
         expect(run.code).toBe(6);
         expect(JSON.parse(run.stderr).error.message).toContain('O login mudou em outro terminal');

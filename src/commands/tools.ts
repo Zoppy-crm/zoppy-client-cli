@@ -54,8 +54,9 @@ export async function callCommand(
     name: string,
     options: { input?: string; arg: string[]; yes?: boolean }
 ): Promise<void> {
+    const tool: ToolManifestItem = await ctx.manifest.find(name);
     const args: Record<string, unknown> = await buildArguments(options.input, options.arg);
-    await runToolCommand(ctx, await ctx.manifest.find(name), args, options.yes === true);
+    await runToolCommand(ctx, tool, args, options.yes === true);
 }
 
 export async function runToolCommand(

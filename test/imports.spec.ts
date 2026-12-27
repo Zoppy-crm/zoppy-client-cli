@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildContext } from '../src/commands/context.js';
+import { buildContext, CommandContext } from '../src/commands/context.js';
 import { FollowDeps, Interruption } from '../src/commands/follow.js';
 import { importsUploadCommand } from '../src/commands/imports.js';
 import { CliError } from '../src/output/exit-codes.js';
@@ -30,16 +30,25 @@ describe('imports upload: fim da análise da planilha', () => {
     let dir: string;
     let sheet: string;
 
-    const upload = async (options: FakeOptions, deps: FollowDeps): Promise<{ error: CliError; stdout: string }> => {
+    const upload = async (
+        options: FakeOptions,
+        deps: FollowDeps,
+        afterTicket: (env: NodeJS.ProcessEnv) => Promise<unknown> = async () => undefined
+    ): Promise<{ error: CliError; stdout: string }> => {
         api = await startFakeZoppyApi(options);
         const env: NodeJS.ProcessEnv = cliEnv(dir, api);
         await loginThroughBrowser(env);
         vi.stubEnv('HOME', dir);
         let stdout = '';
         vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stdout += String(chunk)), true));
-        const error: unknown = await importsUploadCommand(buildContext({ json: true, quiet: true }, env), sheet, deps).catch(
-            (caught: unknown) => caught
-        );
+        const ctx: CommandContext = buildContext({ json: true, quiet: true }, env);
+        const callTool = ctx.mcp.callTool.bind(ctx.mcp);
+        vi.spyOn(ctx.mcp, 'callTool').mockImplementation(async (...args: Parameters<typeof callTool>) => {
+            const result = await callTool(...args);
+            if (args[0] === 'request_upload_url') await afterTicket(env);
+            return result;
+        });
+        const error: unknown = await importsUploadCommand(ctx, sheet, deps).catch((caught: unknown) => caught);
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
         return { error: error as CliError, stdout };
@@ -87,6 +96,15 @@ describe('imports upload: fim da análise da planilha', () => {
 
         expect(error.exitCode).toBe(8);
         expect(JSON.parse(stdout).data).toEqual(STILL_WRITING);
+        expect(api.calls.map((call) => call.name)).toEqual(['request_upload_url']);
+        expect(api.uploads).toEqual([]);
+    });
+
+    it('IM5 login refeito em outro terminal depois do pedido de envio: para com 6 e a planilha não sai', async () => {
+        const { error } = await upload({}, instantDeps(), loginThroughBrowser);
+
+        expect(error.exitCode).toBe(6);
+        expect(error.message).toContain('O login mudou em outro terminal');
         expect(api.calls.map((call) => call.name)).toEqual(['request_upload_url']);
         expect(api.uploads).toEqual([]);
     });

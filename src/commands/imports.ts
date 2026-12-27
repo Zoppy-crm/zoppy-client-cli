@@ -34,6 +34,7 @@ export async function importsUploadCommand(ctx: CommandContext, path: string, de
     printProgress(`Enviando ${basename(path)} (${size} bytes)...`, ctx.output);
     const form: FormData = new FormData();
     form.append('file', new Blob([await readFile(path)]), basename(path));
+    await ctx.sessions.current();
     const response: HttpResponse = await request(ticket.uploadUrl, {
         method: 'POST',
         headers: { authorization: `Ticket ${ticket.ticket}` },

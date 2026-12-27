@@ -85,12 +85,13 @@ describe('redação do --verbose', () => {
         ]);
     });
 
-    it('R7 detalhe de erro mascara o ticket de upload e mantém o ticket médio', () => {
+    it('R7 detalhe de erro e --verbose mascaram o ticket de upload e mantêm o ticket médio', () => {
         expect(redactErrorDetails({ ticket: 't', uploadTicket: 'u', ticketMedio: 120 })).toEqual({
             ticket: '[redacted]',
             uploadTicket: '[redacted]',
             ticketMedio: 120
         });
+        expect(redactValue({ ticket: 't', ticketMedio: 120 })).toEqual({ ticket: '[redacted]', ticketMedio: 120 });
     });
 
     it.each([
@@ -115,7 +116,13 @@ describe('redação do --verbose', () => {
         ['ticket curto sem prefixo', 'use ticket abc123 agora', 'use ticket [redacted] agora'],
         ['token com esquema no valor', 'token: Bearer exemplo-secreto', 'token: [redacted]'],
         ['token com esquema desconhecido', 'token: Custom abc123 expirou\nTente de novo', 'token: [redacted]\nTente de novo'],
-        ['bearer entre aspas', 'recusado: bearer "exemplo-secreto"', 'recusado: bearer [redacted]"'],
+        ['token com esquema e valor entre aspas', 'token: Bearer "exemplo-secreto"', 'token: [redacted]'],
+        ['token sem aspas esconde o resto da linha', 'token: abc, "exemplo-secreto"\nTente de novo', 'token: [redacted]\nTente de novo'],
+        ['bearer entre aspas', 'recusado: bearer "exemplo-secreto"', 'recusado: bearer "[redacted]"'],
+        ['bearer entre aspas escapadas', 'recusado: bearer \\"exemplo-secreto\\"', 'recusado: bearer \\"[redacted]\\"'],
+        ['token com esquema e aspas escapadas', 'token: Custom \\"exemplo-secreto\\"', 'token: [redacted]'],
+        ['token_type não é credencial', '{"token_type":"Bearer","expires_in":900}', '{"token_type":"Bearer","expires_in":900}'],
+        ['nome do esquema em frase', 'Use Bearer, não Basic. Esquema Bearer.', 'Use Bearer, não Basic. Esquema Bearer.'],
         ['code na URL do OAuth', 'falhou em http://x/cb?code=exemplo-secreto&state=1', 'falhou em http://x/cb?code=[redacted]&state=1'],
         ['múltiplo de ticket não é credencial', 'ticket 2x maior', 'ticket 2x maior'],
         ['valor de ticket não é credencial', 'ticket 120 e ticket 2026', 'ticket 120 e ticket 2026'],

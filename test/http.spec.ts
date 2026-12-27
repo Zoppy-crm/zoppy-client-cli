@@ -30,7 +30,18 @@ describe('request', () => {
     it('R8 credencial enviada ou recebida é mascarada em qualquer texto, e o code de um erro continua legível', async () => {
         server = createServer((_req, res) => {
             res.setHeader('content-type', 'application/json');
-            res.end(JSON.stringify({ data: { ticket: 'recebido-ticket-a' }, confirmationId: 'recebida-conf-b', code: 'BUSINESS_ERROR' }));
+            res.end(
+                JSON.stringify({
+                    data: {
+                        ticket: 'recebido-ticket-a',
+                        authorization: 'recebida-aut-e',
+                        nested: { Authorization: 'Bearer recebida-aut-f' }
+                    },
+                    confirmationId: 'recebida-conf-b',
+                    averageTicket: 'ticket-medio-120',
+                    code: 'BUSINESS_ERROR'
+                })
+            );
         });
         await new Promise<void>((resolve: () => void) => server?.listen(0, '127.0.0.1', resolve));
         const { port } = server.address() as AddressInfo;
@@ -43,6 +54,9 @@ describe('request', () => {
         expect(redactText('eco (recebido-ticket-a), <recebida-conf-b>, [enviado-token-c] e enviado-code-d')).toBe(
             'eco ([redacted]), <[redacted]>, [[redacted]] e [redacted]'
         );
-        expect(redactText('BUSINESS_ERROR em authorization_code')).toBe('BUSINESS_ERROR em authorization_code');
+        expect(redactText('eco recebida-aut-e e recebida-aut-f')).toBe('eco [redacted] e [redacted]');
+        expect(redactText('BUSINESS_ERROR, authorization_code e ticket-medio-120')).toBe(
+            'BUSINESS_ERROR, authorization_code e ticket-medio-120'
+        );
     });
 });

@@ -87,8 +87,19 @@ describe('redação do --verbose', () => {
         ['ticket de upload', 'use TICKET q7Zt1Xw0b2Kc9Lm4Np8Rs5Vd', 'use TICKET [redacted]'],
         ['cabeçalho sem esquema', 'authorization=abc123', 'authorization=[redacted]'],
         ['cabeçalho sem esquema seguido de texto', 'Authorization: abc123 expirou', 'Authorization: [redacted]'],
-        ['esquema desconhecido', 'Authorization: Custom abc123 expirou', 'Authorization: [redacted] expirou'],
-        ['esquema conhecido seguido de texto', 'Authorization: Basic abc123 expirou', 'Authorization: Basic [redacted] expirou'],
+        ['esquema desconhecido', 'Authorization: Custom abc123 expirou', 'Authorization: [redacted]'],
+        ['esquema conhecido seguido de texto', 'Authorization: Basic abc123 expirou', 'Authorization: Basic [redacted]'],
+        [
+            'dois cabeçalhos em linhas seguidas',
+            'Authorization: abc.def\nAuthorization: xyz789',
+            'Authorization: [redacted]\nAuthorization: [redacted]'
+        ],
+        ['cabeçalho com várias partes', 'Authorization: Digest username="u", response="r"', 'Authorization: [redacted]'],
+        ['cabeçalho em JSON', '{"Authorization":"Bearer abc","id":1}', '{"Authorization":"Bearer [redacted]","id":1}'],
+        ['ticket em JSON', 'corpo {"ticket":"tkt_01","id":1}', 'corpo {"ticket":"[redacted]","id":1}'],
+        ['token em JSON escapado', '{\\"refresh_token\\":\\"abc\\"', '{\\"refresh_token\\":\\"[redacted]'],
+        ['token em formulário', 'refresh_token=abc&grant_type=refresh_token', 'refresh_token=[redacted]&grant_type=refresh_token'],
+        ['ticketMedio em JSON', '{"ticketMedio":120}', '{"ticketMedio":120}'],
         ['ticket médio não é credencial', 'Ticket médio de R$ 120 e ticket alto', 'Ticket médio de R$ 120 e ticket alto']
     ])('R6 aviso e progresso mascaram só credencial: %s', (_case: string, message: string, shown: string) => {
         const written: string[] = [];

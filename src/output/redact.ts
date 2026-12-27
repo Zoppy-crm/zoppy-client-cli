@@ -6,7 +6,13 @@ const REDACTED = '[redacted]';
  */
 const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
 const ERROR_SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmationid/i;
-const AUTHORIZATION_HEADER = /\b(authorization["']?\s*[:=]\s*["']?)(?:((?:bearer|basic|ticket)\s+)[^\s"']+|[^\s"']+(?:\s+[^\s"']+)?)/gi;
+const QUOTED_AUTHORIZATION =
+    /(?<prefix>\bauthorization\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?<scheme>(?:bearer|basic|ticket)\s+)?(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
+const AUTHORIZATION_LINE = /(?<prefix>\bauthorization\\*["']?[ \t]*[:=][ \t]*)(?<scheme>(?:bearer|basic|ticket)[ \t]+)?[^\s"'\\][^\r\n]*/gi;
+const QUOTED_SECRET =
+    /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
+const PLAIN_SECRET =
+    /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*)[^\s"'\\,}&]+/gi;
 const BEARER_CREDENTIAL = /\b(bearer)\s+[^\s"']+/gi;
 const UPLOAD_TICKET = /\b(ticket)\s+[\w-]{20,}/gi;
 
@@ -40,7 +46,10 @@ export function redactErrorDetails(details: unknown): unknown {
 
 export function redactText(text: string): string {
     return text
-        .replace(AUTHORIZATION_HEADER, `$1$2${REDACTED}`)
+        .replace(QUOTED_AUTHORIZATION, `$<prefix>$<scheme>${REDACTED}`)
+        .replace(AUTHORIZATION_LINE, `$<prefix>$<scheme>${REDACTED}`)
+        .replace(QUOTED_SECRET, `$<prefix>${REDACTED}`)
+        .replace(PLAIN_SECRET, `$<prefix>${REDACTED}`)
         .replace(BEARER_CREDENTIAL, `$1 ${REDACTED}`)
         .replace(UPLOAD_TICKET, `$1 ${REDACTED}`);
 }

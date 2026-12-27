@@ -321,18 +321,28 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(lastErrorOf(run).message).not.toMatch(/^error:/);
     });
 
-    it.each(['Bearer', 'bearer', 'ticket'])(
-        'E43 credencial digitada num argumento inválido não volta no erro: %s',
-        async (scheme: string) => {
+    it.each(['Authorization: Bearer exemplo-secreto', '{"ticket":"exemplo-secreto"}', 'exemplo-secreto'])(
+        'E43 argumento inválido não volta no erro: %s',
+        async (pair: string) => {
             await loginThroughBrowser(env);
 
-            const run = await runCli(['call', 'list', '--arg', `Authorization: ${scheme} exemplo-secreto`], env);
+            const run = await runCli(['call', 'list', '--arg', pair], env);
 
             expect(run.code).toBe(2);
-            expect(run.stderr).toContain(`${scheme} [redacted]`);
+            expect(lastErrorOf(run).message).toContain('--arg espera chave=valor');
             expect(run.stderr).not.toContain('exemplo-secreto');
         }
     );
+
+    it('E45 JSON inválido no --input não mostra trecho do conteúdo', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['call', 'list', '--input', '-'], env, 'exemplo-secreto');
+
+        expect(run.code).toBe(2);
+        expect(lastErrorOf(run).message).toBe('JSON inválido em stdin.');
+        expect(run.stderr).not.toContain('exemplo');
+    });
 
     it('E40 --help e --version continuam em texto puro com exit 0 em modo JSON', async () => {
         const help = await runCli(['--json', 'call', '--help'], env);

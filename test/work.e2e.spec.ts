@@ -118,6 +118,19 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         expect(run.stderr).toContain('Aguardando o resultado (campaign)');
     });
 
+    it('W5b Ctrl+C esperando o resultado de uma tool assíncrona: sai 130 sem reler o catálogo', async () => {
+        await start({ hangingTools: ['poll'] });
+
+        const run: CliRun = await runCliInterrupted(
+            ['campaigns', 'generate', '--goal', 'volta às aulas'],
+            env,
+            () => api.hangingCalls() > 0
+        );
+
+        expect(run.code).toBe(130);
+        expect(api.manifestReads()).toBe(1);
+    });
+
     it('W6 (C7) imports upload: abre o ticket, manda o multipart e devolve o mapeamento com o ID do rascunho', async () => {
         await start();
         const sheet: string = join(dir, 'clientes.csv');

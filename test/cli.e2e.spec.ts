@@ -2,7 +2,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
 import { SessionStore, StoreData } from '../src/auth/session-store.js';
 import { CliRun, cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
 
@@ -126,6 +126,24 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         ]);
     });
 
+    it('E7b alteração que passou do prazo da API: mostra a resposta, avisa para não repetir e sai com 8, sem chamar de novo', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-lenta', '--yes'], env);
+
+        expect(run.code).toBe(8);
+        expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
+        expect(JSON.parse(run.stderr.trim().split('\n').at(-1) ?? '').error).toMatchObject({
+            exitCode: 8,
+            message: `${STILL_WRITING.message} ${STILL_WRITING.nextStep}`
+        });
+        expect(run.stderr.split(STILL_WRITING.nextStep)).toHaveLength(2);
+        expect(api.calls).toEqual([
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-lenta' } },
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-lenta' }, confirmationId: 'conf-1' }
+        ]);
+    });
+
     it.each([
         ['invalid_tool', 2],
         ['forbidden_tool', 4],
@@ -242,9 +260,9 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
     describe('cache do catálogo que não grava', () => {
         const cache = (): string => join(dir, 'cache');
 
-        const readOnlyCache = async (): Promise<void> => {
+        const readOnlyCache = async (before: string[][] = [['tools', 'list']]): Promise<void> => {
             await loginThroughBrowser(env);
-            await runCli(['tools', 'list'], env);
+            for (const args of before) await runCli(args, env);
             await chmod(cache(), 0o500);
         };
 
@@ -279,7 +297,7 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         });
 
         it('E37 tool que sumiu do servidor mantém o exit 5 quando o cache não pode ser limpo', async () => {
-            await readOnlyCache();
+            await readOnlyCache([['whoami'], ['tools', 'list']]);
             api.removeTool('list');
 
             const run = await runCli(['call', 'list'], env);

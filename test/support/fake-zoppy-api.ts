@@ -27,6 +27,8 @@ export interface FakeOptions {
     accessTtlSeconds?: number;
     serverMaxBytes?: number;
     ticketMaxBytes?: number;
+    slowTools?: string[];
+    hangingTools?: string[];
     persona?: 'ADMIN' | 'GLOBAL';
     mapping?: 'READY' | 'FAILED' | 'ANALYZING';
     omitScope?: boolean;
@@ -371,6 +373,8 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                 pending.delete(id);
             }
             if (name === 'list_my_companies') return send(200, { data: { data: COMPANIES, total: COMPANIES.length }, activeCompany });
+            if (options.hangingTools?.includes(name)) return void (work.hanging += 1);
+            if (options.slowTools?.includes(name)) return send(200, { data: STILL_WRITING, activeCompany });
             if (name === 'assume_company') {
                 const company = COMPANIES.find((item) => item.id === args.companyId);
                 if (!company)
@@ -426,6 +430,12 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
 
 const ACTIVE_COMPANY = { id: 'c0ffee00-0000-4000-8000-000000000001', name: 'Loja Exemplo' };
 
+export const STILL_WRITING = {
+    status: 'PROCESSING',
+    message: 'A alteração não terminou em 50s, continua no servidor e ainda pode concluir ou falhar.',
+    nextStep: 'Não repita o comando: ele pode gravar ou enviar duas vezes. Aguarde e confira o estado atual antes de tentar de novo.'
+};
+
 function answerTool(
     name: string,
     args: unknown,
@@ -452,6 +462,7 @@ function answerTool(
             details: { problems: [{ item: 'resource', message: 'valor inválido', expected: 'segments' }] }
         });
     }
+    if (JSON.stringify(args ?? {}).includes('lenta')) return send(200, { data: STILL_WRITING, activeCompany });
     send(200, { data: { echo: args }, activeCompany });
 }
 

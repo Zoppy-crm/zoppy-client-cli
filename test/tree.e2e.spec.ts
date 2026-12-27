@@ -1,9 +1,9 @@
-import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
-import { cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
+import { cliEnv, loginThroughBrowser, runCli, runCliInterrupted } from './support/run-cli.js';
 
 describe('zoppy: comandos gerados do manifesto, cache e confirmação do servidor (sem TTY)', () => {
     let api: FakeZoppyApi;
@@ -103,6 +103,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
 
     it('T6 (C6) tool publicada no servidor depois do cache vira comando e funciona no call, sem nova versão da CLI', async () => {
         await start();
+        await runCli(['whoami'], env);
         await runCli(['tools', 'list'], env);
         api.addTool({
             name: 'list_referrals',
@@ -119,18 +120,21 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(viaTree.code).toBe(0);
         expect(viaCall.code).toBe(0);
         expect(api.calls).toEqual([
+            { name: 'whoami', args: {} },
             { name: 'list_referrals', args: { pageSize: 10 } },
             { name: 'list_referrals', args: {} }
         ]);
     });
 
-    it('T7 cache: o segundo comando não relê o manifesto; --refresh e tool que sumiu do servidor (404) forçam releitura', async () => {
+    it('T7 cache: relido uma vez depois da primeira empresa vista, e depois reaproveitado; --refresh e tool que sumiu do servidor (404) forçam releitura', async () => {
         await start();
 
         await runCli(['segments', 'create'], env);
         const afterFirst = api.manifestReads();
         await runCli(['resources', 'list', '--resource', 'x'], env);
         const afterSecond = api.manifestReads();
+        await runCli(['resources', 'list', '--resource', 'x'], env);
+        const afterThird = api.manifestReads();
         await runCli(['tools', 'list', '--refresh'], env);
         const afterRefresh = api.manifestReads();
         api.removeTool('create_segment');
@@ -138,13 +142,18 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         await runCli(['tools', 'list'], env);
 
         expect(afterFirst).toBe(1);
-        expect(afterSecond).toBe(1);
-        expect(afterRefresh).toBe(2);
+        expect(afterSecond).toBe(2);
+        expect(afterThird).toBe(2);
+        expect(afterRefresh).toBe(3);
         expect(gone.code).toBe(5);
-        expect(api.manifestReads()).toBe(3);
-        const cacheFile = join(dir, 'cache', 'manifest.json');
-        expect((await stat(cacheFile)).mode & 0o777).toBe(0o600);
-        expect(await readFile(cacheFile, 'utf8')).not.toContain('zoauth_');
+        expect(api.manifestReads()).toBe(4);
+        const cached = await readdir(join(dir, 'cache'));
+        expect(cached.sort()).toEqual(['company-custom.json', 'manifest-custom.json']);
+        for (const name of cached) {
+            const cacheFile = join(dir, 'cache', name);
+            expect((await stat(cacheFile)).mode & 0o777).toBe(0o600);
+            expect(await readFile(cacheFile, 'utf8')).not.toContain('zoauth_');
+        }
     });
 
     it('T8 número inválido em flag tipada sai com 2 sem chamar a api', async () => {
@@ -184,6 +193,48 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(JSON.parse(whoami.stdout).activeCompany.name).toBe('Outra Loja');
     });
 
+    it.each<[string, 'slowTools' | 'hangingTools', number | null]>([
+        ['T13 troca de empresa ainda em andamento: mostra a resposta e sai com 8', 'slowTools', 8],
+        ['T14 Ctrl+C durante a troca de empresa: encerra', 'hangingTools', null]
+    ])('%s, sem catálogo nem empresa anterior guardados', async (_name, behavior, code) => {
+        const affected: string[] = [];
+        await start({ persona: 'GLOBAL', [behavior]: affected });
+        await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000001', '--yes'], env);
+        await runCli(['tools', 'list'], env);
+        const stored = async (): Promise<string[]> => (await readdir(join(dir, 'cache'))).sort();
+        const before = await stored();
+        const company = JSON.parse(await readFile(join(dir, 'cache', 'company-custom.json'), 'utf8'));
+        affected.push('assume_company');
+
+        const args = ['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'];
+        const run = code === null ? await runCliInterrupted(args, env, () => api.hangingCalls() > 0) : await runCli(args, env);
+        const after = await stored();
+
+        expect(company.name).toBe('Loja Exemplo');
+        expect(before).toEqual(['company-custom.json', 'manifest-custom.json']);
+        if (code !== null) expect(JSON.parse(run.stdout).data).toEqual(STILL_WRITING);
+        expect(run.code).toBe(code ?? -1);
+        expect(after).toEqual([]);
+    });
+
+    it.each([
+        ['o atalho', ['segments', 'create', '--input', '-']],
+        ['o zoppy call', ['call', 'create_segment', '--input', '-']]
+    ])('T15 novo login em outro terminal enquanto %s espera o stdin: para com 6 e nada é enviado', async (_name, args) => {
+        await start();
+        const relogin = async (): Promise<string> => {
+            await vi.waitFor(() => expect(api.manifestReads()).toBe(1), { timeout: 10_000 });
+            await loginThroughBrowser(env);
+            return '{"name":"VIP"}';
+        };
+
+        const run = await runCli(args, env, relogin());
+
+        expect(run.code).toBe(6);
+        expect(JSON.parse(run.stderr).error.message).toContain('O login mudou em outro terminal');
+        expect(api.calls).toEqual([]);
+    });
+
     it('T12 troca de empresa com o cache somente leitura: avisa e a ação seguinte vale para a empresa nova', async () => {
         await start({ persona: 'GLOBAL' });
         await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000001', '--yes'], env);
@@ -210,6 +261,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
 
     it('T11 ajuda sem comando não acessa a rede e lista os grupos do catálogo em cache', async () => {
         await start();
+        await runCli(['whoami'], env);
         await runCli(['tools', 'list'], env);
         const reads = api.manifestReads();
 

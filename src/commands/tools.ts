@@ -1,9 +1,11 @@
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
+import { CliError } from '../output/exit-codes.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
-import { followPoll, GET_TASK, taskFailure, watchTask } from './follow.js';
+import { followPoll, GET_TASK, stoppedWithResult, taskFailure, watchTask } from './follow.js';
 import { invokeTool } from './invoke.js';
+import { pendingWrite } from './pending.js';
 
 export async function toolsListCommand(ctx: CommandContext, options: { domain?: string; refresh?: boolean }): Promise<void> {
     const domain: string | undefined = options.domain;
@@ -52,8 +54,9 @@ export async function callCommand(
     name: string,
     options: { input?: string; arg: string[]; yes?: boolean }
 ): Promise<void> {
+    const tool: ToolManifestItem = await ctx.manifest.find(name);
     const args: Record<string, unknown> = await buildArguments(options.input, options.arg);
-    await runToolCommand(ctx, await ctx.manifest.find(name), args, options.yes === true);
+    await runToolCommand(ctx, tool, args, options.yes === true);
 }
 
 export async function runToolCommand(
@@ -64,13 +67,24 @@ export async function runToolCommand(
     extra: Record<string, unknown> = {}
 ): Promise<void> {
     if (tool.name === GET_TASK && extra.watch === true) {
-        const { result, task } = await watchTask(ctx, tool, args, Number(extra.interval));
+        const { result, task, stopped } = await watchTask(ctx, tool, args, Number(extra.interval));
         printResult(ctx, result);
-        const failure: Error | undefined = taskFailure(task);
+        const failure: Error | undefined = stopped ? stoppedWithResult() : taskFailure(task);
         if (failure) throw failure;
         return;
     }
-    printResult(ctx, await followPoll(ctx, await invokeTool(ctx, tool, args, yes)));
+    const first: ToolCallResult = await invokeTool(ctx, tool, args, yes);
+    stopIfPending(ctx, tool, first);
+    const { result, stopped } = await followPoll(ctx, first);
+    printResult(ctx, result);
+    if (stopped) throw stoppedWithResult();
+}
+
+export function stopIfPending(ctx: CommandContext, tool: ToolManifestItem, result: ToolCallResult): void {
+    const pending: CliError | undefined = pendingWrite(tool, result);
+    if (!pending) return;
+    printResult(ctx, result);
+    throw pending;
 }
 
 export function printResult(ctx: CommandContext, result: ToolCallResult): void {

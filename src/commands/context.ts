@@ -31,10 +31,14 @@ export function buildContext(options: GlobalOptions, env: NodeJS.ProcessEnv = pr
     const sessions: SessionManager = new SessionManager(store, requestedEnv);
     const mcp: McpClient = new McpClient(sessions);
     const manifest: ManifestService = new ManifestService(new ManifestCache(cacheDir(env)), mcp, sessions);
-    const output: OutputOptions = {
-        json: resolveJsonMode(options.json),
-        fields: parseFields(options.fields),
-        quiet: options.quiet === true
-    };
-    return { output, store, sessions, mcp, manifest, requestedEnv };
+    return { output: outputOptions(options), store, sessions, mcp, manifest, requestedEnv };
+}
+
+export function withOptions(ctx: CommandContext, options: GlobalOptions, env: NodeJS.ProcessEnv = process.env): CommandContext {
+    if (requestedSessionName(options.env, env) !== ctx.requestedEnv) return buildContext(options, env);
+    return { ...ctx, output: outputOptions(options) };
+}
+
+function outputOptions(options: GlobalOptions): OutputOptions {
+    return { json: resolveJsonMode(options.json), fields: parseFields(options.fields), quiet: options.quiet === true };
 }

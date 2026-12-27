@@ -4,6 +4,7 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
 import { ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
+import { pendingWrite } from './pending.js';
 
 const TOOL_NOT_FOUND = 'MCP_TOOL_NOT_FOUND';
 
@@ -17,8 +18,7 @@ export async function invokeTool(
     io: ConfirmIo = terminalIo(),
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
-    const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
-    await confirmEffect(tool, yes, io, company);
+    await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany());
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -26,6 +26,7 @@ export async function invokeTool(
         if (!(error instanceof ConfirmationRequiredError)) throw error;
         required = error;
     }
+    const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
     if (yes) printProgress(`Confirmado com --yes: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else await confirmChallenge(tool, required.challenge, io, company);
     try {
@@ -42,10 +43,11 @@ export async function invokeTool(
 }
 
 async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+    const switching: boolean = tool.name === ASSUME_COMPANY;
+    if (switching) await ctx.manifest.forgetCurrent();
     try {
         const result: ToolCallResult = await call();
-        if (tool.name === ASSUME_COMPANY) await ctx.manifest.invalidate();
-        await ctx.manifest.observeCompany(result.activeCompany ?? null);
+        if (!switching || !pendingWrite(tool, result)) await ctx.manifest.observeCompany(result.activeCompany ?? null);
         return result;
     } catch (error) {
         if (error instanceof CliError && (error.details as { errorType?: unknown } | undefined)?.errorType === TOOL_NOT_FOUND) {

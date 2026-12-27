@@ -7,6 +7,7 @@ export enum ExitCode {
     NotFound = 5,
     Conflict = 6,
     Transient = 7,
+    Pending = 8,
     Interrupted = 130
 }
 

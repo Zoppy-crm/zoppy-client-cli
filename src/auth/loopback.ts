@@ -4,7 +4,6 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 
 export interface LoopbackReceiver {
     redirectUri: string;
-    /** Resolves with the authorization code once the browser comes back with the expected state. */
     waitForCode(): Promise<string>;
     close(): void;
 }

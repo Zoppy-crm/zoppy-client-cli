@@ -11,7 +11,6 @@ const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
 export async function login(target: EnvironmentTarget, store: SessionStore): Promise<Session> {
     const server: DiscoveredServer = await discover(target);
-    // A fresh registration per login: a cached client id deleted on the server would strand the user on the consent page.
     const clientId: string = await registerClient(server.metadata.registration_endpoint);
     const tokens: TokenResponse = await authorize(server, clientId);
     const session: Session = {
@@ -35,7 +34,6 @@ export async function login(target: EnvironmentTarget, store: SessionStore): Pro
     return session;
 }
 
-/** A store this machine cannot open holds nothing usable: the fresh login replaces it, saying so. */
 async function readOrStartOver(store: SessionStore): Promise<StoreData> {
     try {
         return await store.read();

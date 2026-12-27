@@ -4,7 +4,6 @@ import { flagsForSchema, SchemaFlag } from '../manifest/schema-flags.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { buildArguments } from './arguments.js';
 
-/** `extra` carries the values of the options a ToolExtras entry added to that tool's command (e.g. `--watch`). */
 export type ToolRunner = (
     tool: ToolManifestItem,
     args: Record<string, unknown>,
@@ -12,7 +11,6 @@ export type ToolRunner = (
     extra: Record<string, unknown>
 ) => Promise<void>;
 
-/** Options this CLI adds on top of the schema for a known tool, by tool name (`get_task` gains `--watch`). */
 export type ToolExtras = Record<string, () => Option[]>;
 
 interface LeafOptions {
@@ -22,10 +20,6 @@ interface LeafOptions {
     [attribute: string]: unknown;
 }
 
-/**
- * Turns each tool's cliPath into a command (`segments.create` → `zoppy segments create`), with flags from its input
- * schema. Groups that already exist (`tools`) gain the new leaves; a path already taken by a fixed command keeps it.
- */
 export function attachToolCommands(program: Command, tools: ToolManifestItem[], runTool: ToolRunner, extras: ToolExtras = {}): void {
     const created: Set<Command> = new Set();
     for (const tool of tools) {
@@ -39,7 +33,6 @@ export function attachToolCommands(program: Command, tools: ToolManifestItem[], 
     created.forEach((group: Command) => group.description(group.commands.map((command: Command) => command.name()).join(', ')));
 }
 
-/** True when the words typed can only be answered by a manifest that knows them (a tool path or a group of them). */
 export function pathIsKnown(tools: ToolManifestItem[], words: string[]): boolean {
     const typed: string = words.join('.');
     return tools.some((tool: ToolManifestItem) => {
@@ -86,10 +79,6 @@ function addLeaf(parent: Command, name: string, tool: ToolManifestItem, runTool:
     });
 }
 
-/**
- * A tool whose only required input is one string (`get_task` → taskId) takes it as a positional too:
- * `zoppy tasks get <taskId>`. companyId stays a flag: it is copied from whoami, never the subject of the command.
- */
 function positionalFlag(tool: ToolManifestItem, flags: SchemaFlag[]): SchemaFlag | undefined {
     const required: unknown = tool.inputSchema?.required;
     if (!Array.isArray(required) || required.length !== 1) return undefined;

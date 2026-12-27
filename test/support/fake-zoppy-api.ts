@@ -2,11 +2,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 
-/**
- * Stand-in for the zoppy-api OAuth + MCP HTTP surface, following the contract documented in zoppy-api
- * (src/application/oauth/client-integration.md and src/access/http/mcp/http-access.md): PKCE S256 verified on /token,
- * loopback redirect matched ignoring the port, rotated refresh tokens with replay = grant revoked, silent /revoke.
- */
 export interface FakeTool {
     name: string;
     domain: string;
@@ -30,12 +25,9 @@ export interface FakeCall {
 
 export interface FakeOptions {
     accessTtlSeconds?: number;
-    /** Size limit the upload endpoint enforces (413 above it); the ticket advertises `ticketMaxBytes`. */
     serverMaxBytes?: number;
     ticketMaxBytes?: number;
-    /** GLOBAL operator: no company until assume_company, and only account tools in the catalog before that. */
     persona?: 'ADMIN' | 'GLOBAL';
-    /** How the sheet analysis ends after the first ANALYZING read (default READY); ANALYZING never ends. */
     mapping?: 'READY' | 'FAILED' | 'ANALYZING';
     omitScope?: boolean;
     revocationFailure?: string;
@@ -45,21 +37,14 @@ export interface FakeZoppyApi {
     url: string;
     resource: string;
     calls: FakeCall[];
-    /** How many times GET /api/mcp/tools was served. */
     manifestReads(): number;
-    /** Publishes a tool on the server, as a zoppy-api deploy would. */
     addTool(tool: FakeTool): void;
-    /** Takes a tool out of the server while a client may still have it cached. */
     removeTool(name: string): void;
-    /** Next confirmed retries find the target changed (STALE) and get a new challenge. */
     staleConfirmations(): void;
-    /** Sheets received by POST /api/mcp/imports/upload (accepted or not). */
     uploads: FakeUpload[];
-    /** Tool calls the server received and never answered (task "travada" after its first read). */
     hangingCalls(): number;
     tokenRequests: Array<Record<string, string>>;
     revoked: string[];
-    /** Makes every access token issued so far invalid, as an early expiry or a server-side revocation would. */
     expireAccessTokens(): void;
     revokeAllGrants(): void;
     grantRevoked(): boolean;
@@ -89,7 +74,6 @@ const fakeTool = (
     inputSchema: { type: 'object', properties, required }
 });
 
-/** Copilot tasks, async jobs with a poll directive and the sheet import, as zoppy-api publishes them. */
 const WORK_TOOLS: FakeTool[] = [
     fakeTool(
         'start_task',
@@ -110,7 +94,6 @@ const WORK_TOOLS: FakeTool[] = [
     fakeTool('load_recipe', 'roteiros', 'recipes.load', 'read', { recipe: { type: 'string' } }, ['recipe'])
 ];
 
-/** Active recipes as zoppy-api lists them; the second key is hostile on purpose (path traversal). */
 export const RECIPES = [
     { key: 'black-friday', name: 'Black Friday', whenToUse: 'Planejar ações de Black Friday.', content: '1. Olhe o ano passado.' },
     { key: '../Natal Ação', name: 'Natal', whenToUse: 'Planejar ações de "Natal".', content: '1. Defina o prazo de entrega.' }
@@ -178,7 +161,6 @@ const COMPANY_TOOLS: FakeTool[] = [
     }
 ];
 
-/** Static effect draft, but editing an active workflow is live: the server decides per call (effectOf). */
 const DYNAMIC_TOOL: FakeTool = {
     name: 'update_workflow',
     domain: 'workflows',
@@ -364,7 +346,6 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                     statusCode: 404
                 });
             }
-            // Server-side confirmation (MCP_SERVER_CONFIRMATION_EXTERNAL_ENABLED): live tools, and update_workflow on an active workflow.
             if (tool.effect === 'live' || tool.effect === 'irreversible' || (tool.name === 'update_workflow' && args.id === 'wf-ativo')) {
                 const fingerprint = JSON.stringify([name, args]);
                 const id = parsed.confirmationId;
@@ -475,7 +456,6 @@ function answerTool(
 }
 
 interface WorkState {
-    /** Task id → reads so far; the brief decides how it ends. */
     tasks: Map<string, { brief: string; reads: number }>;
     polls: number;
     tickets: Set<string>;
@@ -552,7 +532,6 @@ function answerWork(
     });
 }
 
-/** "falhar" in the brief ends failed, "lenta" never ends, "travada" stops answering after the first read; otherwise queued → two running steps → completed (lowercase, as zoppy-api). */
 function taskView(id: string, task: { brief: string; reads: number }, action: string): Record<string, unknown> {
     if (action === 'pause_task') return { id, status: 'paused', statusLabel: 'pausada', progress: null };
     if (action === 'cancel_task') return { id, status: 'canceled', statusLabel: 'cancelada', progress: null };

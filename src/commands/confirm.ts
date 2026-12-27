@@ -3,7 +3,6 @@ import { ConfirmationChallenge, ToolManifestItem } from '../api/mcp-client.js';
 import { ActiveCompany } from '../manifest/manifest-service.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 
-/** Only these run without asking; live, irreversible and any effect this CLI version does not know need consent. */
 const UNGATED_EFFECTS: ReadonlySet<string> = new Set(['read', 'draft']);
 
 export interface ConfirmIo {
@@ -11,10 +10,6 @@ export interface ConfirmIo {
     ask(question: string): Promise<string>;
 }
 
-/**
- * read/draft run straight away; anything else needs --yes, or a [y/N] answer when a human is at the terminal.
- * The prompt names the active company, so a consent never lands on a company the user did not mean.
- */
 export async function confirmEffect(
     tool: ToolManifestItem,
     yes: boolean,
@@ -29,11 +24,6 @@ export async function confirmEffect(
     await ask(io, [`${label}: ${tool.name} — ${tool.description}`, ...companyLine(company)].join('\n'));
 }
 
-/**
- * The server read the target at call time and asks for confirmation (live tools, or `effectOf` such as editing something
- * in use). Its summary and impact are what the user answers to, even after a first consent on the static effect; with
- * nobody at the terminal and no --yes it fails with exit 4 carrying them.
- */
 export async function confirmChallenge(
     tool: ToolManifestItem,
     challenge: ConfirmationChallenge,

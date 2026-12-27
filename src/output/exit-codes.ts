@@ -7,7 +7,6 @@ export enum ExitCode {
     NotFound = 5,
     Conflict = 6,
     Transient = 7,
-    /** Ctrl+C on a command that follows work on the server (`--watch`, poll): the work goes on there. */
     Interrupted = 130
 }
 

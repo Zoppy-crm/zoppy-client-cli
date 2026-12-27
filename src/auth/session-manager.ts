@@ -3,7 +3,6 @@ import { CliError, ExitCode } from '../output/exit-codes.js';
 import { refreshTokens, TokenResponse } from './oauth-client.js';
 import { Session, SessionStore, StoreData } from './session-store.js';
 
-/** Refresh a little before the server-side expiry so a request never leaves with a token about to die. */
 const EXPIRY_SKEW_MS = 30_000;
 
 export class SessionManager {
@@ -17,17 +16,12 @@ export class SessionManager {
         return this.pick(data);
     }
 
-    /** A valid access token, refreshed first when it is expired or about to expire. */
     public async accessToken(): Promise<{ session: Session; token: string }> {
         const session: Session = await this.current();
         if (session.accessExpiresAt - EXPIRY_SKEW_MS > Date.now()) return { session, token: session.accessToken };
         return this.refresh(session.accessToken);
     }
 
-    /**
-     * Rotates the refresh token under a cross-process lock. The server treats a second use of the same refresh token
-     * as theft and revokes the grant, so a process that waited for the lock reuses the token another one just got.
-     */
     public async refresh(staleAccessToken: string): Promise<{ session: Session; token: string }> {
         return this.store.withLock(async () => {
             const data: StoreData = await this.store.read();

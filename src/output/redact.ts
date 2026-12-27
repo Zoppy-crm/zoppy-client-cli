@@ -1,9 +1,5 @@
 const REDACTED = '[redacted]';
 
-/**
- * Keys whose values are credentials anywhere they show up: OAuth forms and responses, upload tickets, PKCE, and the
- * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
- */
 const SECRET_KEY = /token(?!_?type)|secret|password|^(?:upload_?)?ticket$|verifier|^code$|authorization|curl|confirmation_?id/i;
 const ERROR_SECRET_KEY = /token(?!_?type)|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmation_?id/i;
 const OAUTH_FORM_CREDENTIAL_FIELD = /(?:token|secret|verifier)$|^code$/i;
@@ -55,7 +51,6 @@ function maskSeenCredentials(text: string): string {
         .reduce((masked: string, credential: string) => masked.replaceAll(credential, REDACTED), text);
 }
 
-/** `Authorization: Bearer x` / `Ticket x` keep the scheme so the log still says which credential went out. */
 export function redactHeaders(headers: Record<string, string>): Record<string, string> {
     return Object.fromEntries(
         Object.entries(headers).map(([name, value]: [string, string]) => {
@@ -66,7 +61,6 @@ export function redactHeaders(headers: Record<string, string>): Record<string, s
     );
 }
 
-/** Deep copy with every secret-looking key replaced; strings that look like a bearer header are masked too. */
 export function redactValue(value: unknown, secretKey: RegExp = SECRET_KEY): unknown {
     if (Array.isArray(value)) return value.map((item: unknown) => redactValue(item, secretKey));
     if (typeof value === 'string') return redactText(value);
@@ -94,7 +88,6 @@ export function redactText(text: string): string {
         .replace(UPLOAD_TICKET, `$1 ${REDACTED}`);
 }
 
-/** Query strings carry `code`/`state` on the OAuth redirect and could carry a token; same rule as bodies. */
 export function redactUrl(url: string): string {
     const parsed: URL = new URL(url);
     parsed.searchParams.forEach((_value: string, key: string) => {

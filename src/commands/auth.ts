@@ -26,7 +26,6 @@ export async function logoutCommand(ctx: CommandContext): Promise<void> {
         await logoutSession(ctx);
     } catch (error) {
         if (!(error instanceof UnreadableStoreError)) throw error;
-        // Nothing in it can be read, so nothing can be revoked: the grant expires on the server by itself.
         await ctx.store.withLock(() => ctx.store.remove());
         printData(
             { loggedOut: true, revoked: false, storeRemoved: true },
@@ -44,7 +43,6 @@ async function logoutSession(ctx: CommandContext): Promise<void> {
         if (!session || !env) return undefined;
         delete data.sessions[env];
         if (data.activeEnv === env) data.activeEnv = Object.keys(data.sessions)[0];
-        // The last session out takes the file and its keychain key with it.
         if (Object.keys(data.sessions).length === 0) await ctx.store.remove();
         else await ctx.store.write(data);
         return session;
@@ -73,7 +71,6 @@ export async function whoamiCommand(ctx: CommandContext): Promise<void> {
     printData(view, ctx.output, () => renderWhoami(data, session));
 }
 
-/** Local logout always happens; a server that cannot be reached only leaves the grant to expire on its own (7 days). */
 async function revokeQuietly(session: Session): Promise<boolean> {
     try {
         await revokeToken(session.revocationEndpoint, { clientId: session.clientId, token: session.refreshToken });

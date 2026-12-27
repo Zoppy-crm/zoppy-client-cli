@@ -2,12 +2,10 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ToolManifestItem } from '../api/mcp-client.js';
 
-/** What the cached manifest was fetched for. Any difference means the server could answer a different catalog. */
 export interface ManifestKey {
     cliVersion: string;
     env: string;
     apiUrl: string;
-    /** A new login registers a new client, so this also changes with the user. */
     clientId: string;
     scope?: string;
 }
@@ -18,12 +16,7 @@ export interface ManifestEntry {
     tools: ToolManifestItem[];
 }
 
-/**
- * Active company last seen in a tool response, kept apart from the catalog so a refetch (TTL, company switch, unknown
- * tool) does not lose it: the confirmation prompt shows it right after `company use`.
- */
 export interface StoredCompany {
-    /** Login it was seen with; a new login (new client) does not inherit the previous user's company. */
     clientId: string;
     id: string | null;
     name: string | null;
@@ -37,7 +30,6 @@ interface CacheFile {
 
 const FILE_NAME = 'manifest.json';
 
-/** `~/.cache/zoppy/manifest.json`, one entry per environment. Last writer wins: every entry can be refetched. */
 export class ManifestCache {
     public constructor(private readonly dir: string) {}
 
@@ -51,7 +43,6 @@ export class ManifestCache {
         await this.save(file);
     }
 
-    /** Drops the catalog only; the active company stays. */
     public async remove(env: string): Promise<void> {
         const file: CacheFile = await this.load();
         if (!(env in file.entries)) return;
@@ -69,7 +60,6 @@ export class ManifestCache {
         await this.save(file);
     }
 
-    /** Logout: neither the catalog nor the company of that session stays behind. */
     public async forget(env: string): Promise<void> {
         const file: CacheFile = await this.load();
         if (!(env in file.entries) && !(env in (file.companies ?? {}))) return;

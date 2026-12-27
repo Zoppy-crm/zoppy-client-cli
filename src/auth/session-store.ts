@@ -18,7 +18,11 @@ export interface Session {
     refreshToken: string;
     /** Epoch milliseconds when the access token stops being valid. */
     accessExpiresAt: number;
-    scope: string;
+    scope?: string;
+}
+
+export function scopesOf(session: Session): string[] {
+    return (session.scope ?? '').split(' ').filter(Boolean);
 }
 
 export interface StoreData {

@@ -24,7 +24,7 @@ export async function login(target: EnvironmentTarget, store: SessionStore): Pro
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token,
         accessExpiresAt: Date.now() + tokens.expires_in * 1000,
-        scope: tokens.scope
+        scope: tokens.scope ?? requestedScope(server)
     };
     await store.withLock(async () => {
         const data: StoreData = await readOrStartOver(store);
@@ -67,6 +67,10 @@ async function authorize(server: DiscoveredServer, clientId: string): Promise<To
     }
 }
 
+function requestedScope(server: DiscoveredServer): string {
+    return (server.metadata.scopes_supported ?? ['mcp:operate']).join(' ');
+}
+
 export function buildAuthorizeUrl(
     server: DiscoveredServer,
     clientId: string,
@@ -80,7 +84,7 @@ export function buildAuthorizeUrl(
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('code_challenge', challenge);
     url.searchParams.set('code_challenge_method', 'S256');
-    url.searchParams.set('scope', (server.metadata.scopes_supported ?? ['mcp:operate']).join(' '));
+    url.searchParams.set('scope', requestedScope(server));
     url.searchParams.set('resource', server.resource);
     url.searchParams.set('state', state);
     return url.toString();

@@ -37,6 +37,8 @@ export interface FakeOptions {
     persona?: 'ADMIN' | 'GLOBAL';
     /** How the sheet analysis ends after the first ANALYZING read (default READY); ANALYZING never ends. */
     mapping?: 'READY' | 'FAILED' | 'ANALYZING';
+    omitScope?: boolean;
+    revocationFailure?: string;
 }
 
 export interface FakeZoppyApi {
@@ -233,7 +235,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
             refresh_token: refresh,
             token_type: 'Bearer',
             expires_in: options.accessTtlSeconds ?? 900,
-            scope: 'mcp:operate segments:read'
+            ...(options.omitScope ? {} : { scope: 'mcp:operate segments:read' })
         };
     };
 
@@ -317,6 +319,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
         }
         if (url.pathname === '/api/oauth/revoke' && req.method === 'POST') {
             const form = Object.fromEntries(new URLSearchParams(body));
+            if (options.revocationFailure) return send(400, { message: options.revocationFailure.replace('{token}', form.token ?? '') });
             revoked.push(form.token ?? '');
             const grant = grants.find((g: Grant) => g.refreshTokens.has(form.token ?? ''));
             if (grant) grant.revoked = true;

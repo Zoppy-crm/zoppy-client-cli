@@ -1,6 +1,6 @@
 import { login } from '../auth/login.js';
 import { revokeToken } from '../auth/oauth-client.js';
-import { Session, StoreData, UnreadableStoreError } from '../auth/session-store.js';
+import { scopesOf, Session, StoreData, UnreadableStoreError } from '../auth/session-store.js';
 import { resolveEnvironment } from '../config/environments.js';
 import { CliError } from '../output/exit-codes.js';
 import { printData, printInfo } from '../output/output.js';
@@ -12,7 +12,7 @@ export async function loginCommand(ctx: CommandContext, envName: string | undefi
         {
             env: session.env,
             apiUrl: session.apiUrl,
-            scopes: session.scope.split(' '),
+            scopes: scopesOf(session),
             accessExpiresAt: new Date(session.accessExpiresAt).toISOString(),
             storage: ctx.store.storage
         },
@@ -68,7 +68,7 @@ export async function whoamiCommand(ctx: CommandContext): Promise<void> {
         activeCompany: result.activeCompany,
         env: session.env,
         apiUrl: session.apiUrl,
-        scopes: session.scope.split(' ')
+        scopes: scopesOf(session)
     };
     printData(view, ctx.output, () => renderWhoami(data, session));
 }
@@ -92,6 +92,6 @@ function renderWhoami(data: Record<string, unknown>, session: Session): string {
         `Usuário: ${String(user.name ?? '')} <${String(user.email ?? '')}> (${String(user.role ?? '')})`,
         `Empresa: ${companyText}`,
         `Ambiente: ${session.env} (${session.apiUrl})`,
-        `Escopos: ${session.scope}`
+        `Escopos: ${scopesOf(session).join(' ')}`
     ].join('\n');
 }

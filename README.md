@@ -77,7 +77,7 @@ zoppy segments --help       # comandos do grupo, gerados do catálogo
 
 Tool cuja única entrada obrigatória é um texto também aceita o valor na posição: `zoppy tasks get <taskId>` é o mesmo que `zoppy tasks get --task-id <taskId>`. Propriedade chamada `no...` (que o terminal leria como negação de outra flag) ou com nome de flag global fica só no `--arg`.
 
-Tool nova publicada na Zoppy aparece como comando sem atualizar a CLI. O catálogo fica em cache em `~/.cache/zoppy/manifest.json` (ou `$XDG_CACHE_HOME/zoppy`, ou `$ZOPPY_CACHE_DIR`) por até 1 hora. Ele é relido quando muda o login, o escopo, a empresa ativa ou a versão da CLI, quando o comando digitado não está no cache e quando o servidor diz que a tool não existe. Para forçar a releitura, use `zoppy tools list --refresh`.
+Tool nova publicada na Zoppy aparece como comando sem atualizar a CLI. O catálogo fica em cache em `~/.cache/zoppy/manifest.json` (ou `$XDG_CACHE_HOME/zoppy`, ou `$ZOPPY_CACHE_DIR`) por até 1 hora. Ele é relido quando muda o login, o escopo, a empresa ativa ou a versão da CLI, quando o comando digitado não está no cache e quando o servidor diz que a tool não existe. Para forçar a releitura, use `zoppy tools list --refresh`. Se o cache não puder ser gravado (disco cheio, sem permissão), o comando segue normalmente e a CLI avisa no stderr; o catálogo anterior pode valer até a próxima releitura.
 
 ### Empresa ativa (operador Zoppy)
 
@@ -86,7 +86,7 @@ zoppy company list --search loja
 zoppy company use <companyId> --yes
 ```
 
-Só para a persona GLOBAL. Assumir uma empresa tem efeito real, então segue a mesma regra de confirmação: pergunta no terminal e exige `--yes` fora dele. Depois da troca, o catálogo é relido para a empresa nova.
+Só para a persona GLOBAL. Assumir uma empresa tem efeito real, então segue a mesma regra de confirmação: pergunta no terminal e exige `--yes` fora dele. Depois da troca, o catálogo é relido para a empresa nova; se o cache não puder ser gravado, a próxima confirmação ainda pode mostrar a empresa anterior: confira com `zoppy whoami`.
 
 O ambiente é a produção da Zoppy. O `login` descobre o servidor de autorização pelo MCP.
 
@@ -116,8 +116,9 @@ Se a análise falhar, o rascunho vai para o stdout e a saída é 1. Se ainda est
 
 ### Saída
 
-- Em terminal, saída legível. Fora de terminal (pipe, agente, CI) ou com `--json`, JSON puro no stdout.
-- stdout só leva dados; progresso, avisos e erros vão para o stderr (em JSON quando a saída é JSON).
+- Em terminal, saída legível. Fora de terminal (pipe, agente, CI) ou com `--json`, JSON puro no stdout; `--help` e `--version` continuam em texto.
+- stdout só leva dados; progresso, avisos e erros vão para o stderr.
+- Quando a saída é JSON, todo erro (argumento, confirmação, HTTP ou execução) sai na última linha do stderr no mesmo formato: `{"error":{"message":"...","exitCode":2,"details":{}}}`. `details` só aparece quando há. Progresso e avisos são linhas de texto antes dela.
 - `--fields task.status,task.summary`: só esses caminhos dos dados (com ponto para descer; numa lista, vale para cada item). Sem `--fields`, a saída é o envelope `{ data, activeCompany }`.
 - `--quiet`: sem progresso no stderr; erros continuam saindo.
 - `--verbose`: cada requisição HTTP no stderr (método, URL, cabeçalhos, corpo, status e tempo). Bearer, refresh token, ticket de upload, `confirmationId`, código e verifier do OAuth aparecem como `[redacted]`; do arquivo enviado, só o nome e o tamanho.

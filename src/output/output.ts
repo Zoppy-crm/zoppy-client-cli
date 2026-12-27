@@ -1,3 +1,5 @@
+import { redactText } from './redact.js';
+
 export interface OutputOptions {
     json: boolean;
     /** `--fields a,b.c`: only these paths of the data reach stdout (a path through a list applies to each item). */
@@ -33,7 +35,7 @@ export function printData(
 /** Progress of a long command (watch, poll, upload): stderr only, silenced by --quiet so stdout stays pure data. */
 export function printProgress(message: string, options: OutputOptions, streams: OutputStreams = defaultStreams): void {
     if (options.quiet) return;
-    streams.stderr.write(`${message}\n`);
+    streams.stderr.write(`${redactText(message)}\n`);
 }
 
 /** `--fields` value: comma-separated paths, blanks dropped. */
@@ -69,7 +71,7 @@ export function projectFields(data: unknown, fields: string[]): unknown {
 }
 
 export function printInfo(message: string, streams: OutputStreams = defaultStreams): void {
-    streams.stderr.write(`${message}\n`);
+    streams.stderr.write(`${redactText(message)}\n`);
 }
 
 export function renderTable(rows: Array<Record<string, string>>, columns: Array<{ key: string; title: string }>): string {

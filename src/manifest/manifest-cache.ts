@@ -9,7 +9,7 @@ export interface ManifestKey {
     apiUrl: string;
     /** A new login registers a new client, so this also changes with the user. */
     clientId: string;
-    scope: string;
+    scope?: string;
 }
 
 export interface ManifestEntry {

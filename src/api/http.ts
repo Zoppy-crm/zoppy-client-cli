@@ -1,6 +1,6 @@
 import { userAgent } from '../config/version.js';
 import { CliError, ExitCode, exitCodeForStatus } from '../output/exit-codes.js';
-import { redactHeaders, redactUrl, redactValue } from '../output/redact.js';
+import { redactHeaders, redactUrl, redactValue, rememberReceivedCredentials, rememberSentCredentials } from '../output/redact.js';
 
 export interface HttpResponse {
     status: number;
@@ -44,6 +44,7 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     }
     const method: string = options.method ?? (body === undefined && options.multipart === undefined ? 'GET' : 'POST');
     const timeoutMs: number = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    rememberSentCredentials(headers, options);
     traceRequest(method, url, headers, options);
     const started: number = Date.now();
     const timeout: AbortSignal = AbortSignal.timeout(timeoutMs);
@@ -56,6 +57,7 @@ export async function request(url: string, options: RequestOptions = {}): Promis
             signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
         });
         const parsed: HttpResponse = { status: response.status, body: await parseBody(response) };
+        rememberReceivedCredentials(parsed.body);
         traceResponse(parsed, Date.now() - started);
         return parsed;
     } catch (error) {

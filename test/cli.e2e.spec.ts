@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
-import { cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
+import { SessionStore, StoreData } from '../src/auth/session-store.js';
+import { CliRun, cliEnv, loginThroughBrowser, runCli } from './support/run-cli.js';
 
 describe('zoppy (binário em subprocesso, sem TTY)', () => {
     let api: FakeZoppyApi;
@@ -237,4 +238,221 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(login.stderr).toContain('foi substituído');
         expect(whoami.code).toBe(0);
     });
+
+    describe('cache do catálogo que não grava', () => {
+        const cache = (): string => join(dir, 'cache');
+
+        const readOnlyCache = async (): Promise<void> => {
+            await loginThroughBrowser(env);
+            await runCli(['tools', 'list'], env);
+            await chmod(cache(), 0o500);
+        };
+
+        afterEach(async () => {
+            await chmod(cache(), 0o700).catch(() => undefined);
+        });
+
+        it('E35 ação aceita com o cache somente leitura: resultado no stdout, exit 0 e aviso no stderr', async () => {
+            await readOnlyCache();
+
+            const run = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-1', '--yes'], env);
+
+            expect(run.code).toBe(0);
+            expect(JSON.parse(run.stdout)).toMatchObject({
+                data: { echo: { opportunityId: 'opp-1' } },
+                activeCompany: { name: 'Loja Exemplo' }
+            });
+            expect(run.stderr).toContain('Aviso: o cache local do catálogo não foi atualizado');
+            expect(api.calls.filter((call) => call.confirmationId)).toHaveLength(1);
+        });
+
+        it('E36 cache que nunca pôde ser gravado: a tool roda com o catálogo do servidor e whoami responde', async () => {
+            await loginThroughBrowser(env);
+            await writeFile(cache(), '');
+
+            const accepted = await runCli(['call', 'accept_opportunity', '--yes'], env);
+            const whoami = await runCli(['whoami'], env);
+
+            expect([accepted.code, whoami.code]).toEqual([0, 0]);
+            expect(JSON.parse(whoami.stdout)).toMatchObject({ user: { id: 'u-1' } });
+            expect(whoami.stderr).toContain('Aviso:');
+        });
+
+        it('E37 tool que sumiu do servidor mantém o exit 5 quando o cache não pode ser limpo', async () => {
+            await readOnlyCache();
+            api.removeTool('list');
+
+            const run = await runCli(['call', 'list'], env);
+
+            expect(run.code).toBe(5);
+            expect(lastErrorOf(run).message).toBe('Tool list não existe.');
+        });
+
+        it('E38 logout revoga no servidor mesmo quando a limpeza do cache falha', async () => {
+            await readOnlyCache();
+
+            const run = await runCli(['logout'], env);
+
+            expect(run.code).toBe(0);
+            expect(JSON.parse(run.stdout)).toEqual({ loggedOut: true, env: 'custom', revoked: true });
+            expect(api.grantRevoked()).toBe(true);
+            expect(run.stderr).toContain('Aviso:');
+        });
+    });
+
+    it.each([
+        ['ambiente inválido', ['--json', '--env', 'marte', 'whoami'], 2],
+        ['argumento obrigatório ausente', ['call'], 2],
+        ['flag desconhecida', ['whoami', '--nao-existe'], 2],
+        ['valor de opção inválido', ['company', 'list', '--page', 'x'], 2],
+        ['--arg sem chave=valor', ['call', 'list', '--arg', 'semigual'], 2],
+        ['HTTP 403', ['call', 'forbidden_tool'], 4],
+        ['HTTP 500', ['call', 'broken_tool'], 7],
+        ['confirmação ausente', ['call', 'accept_opportunity'], 4]
+    ])('E39 erro em JSON tem um formato só: %s', async (_case: string, args: string[], code: number) => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(args, env);
+
+        expect(run.code).toBe(code);
+        expect(run.stdout).toBe('');
+        expect(Object.keys(JSON.parse(run.stderr))).toEqual(['error']);
+        expect(lastErrorOf(run)).toMatchObject({ message: expect.any(String), exitCode: code });
+        expect(lastErrorOf(run).message).not.toMatch(/^error:/);
+    });
+
+    it.each(['Authorization: Bearer exemplo-secreto', '{"ticket":"exemplo-secreto"}', 'exemplo-secreto'])(
+        'E43 argumento inválido não volta no erro: %s',
+        async (pair: string) => {
+            await loginThroughBrowser(env);
+
+            const run = await runCli(['call', 'list', '--arg', pair], env);
+
+            expect(run.code).toBe(2);
+            expect(lastErrorOf(run).message).toContain('--arg espera chave=valor');
+            expect(run.stderr).not.toContain('exemplo-secreto');
+        }
+    );
+
+    it('E45 JSON inválido no --input não mostra trecho do conteúdo', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['call', 'list', '--input', '-'], env, 'exemplo-secreto');
+
+        expect(run.code).toBe(2);
+        expect(lastErrorOf(run).message).toBe('JSON inválido em stdin.');
+        expect(run.stderr).not.toContain('exemplo');
+    });
+
+    it('E40 --help e --version continuam em texto puro com exit 0 em modo JSON', async () => {
+        const help = await runCli(['--json', 'call', '--help'], env);
+        const version = await runCli(['--json', '--version'], env);
+
+        expect([help.code, version.code]).toEqual([0, 0]);
+        expect(help.stdout).toContain('Usage: zoppy call');
+        expect(version.stdout).toMatch(/^\d+\.\d+\.\d+\S*\n$/);
+        expect([help.stderr, version.stderr]).toEqual(['', '']);
+    });
 });
+
+describe('zoppy com servidor que recusa a revogação', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let env: NodeJS.ProcessEnv;
+
+    beforeEach(async () => {
+        api = await startFakeZoppyApi({ revocationFailure: 'recusado para bearer exemplo-secreto' });
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-revoke-'));
+        env = cliEnv(dir, api);
+    });
+
+    afterEach(async () => {
+        await api.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('E44 aviso de revogação recusada mascara a credencial e o resultado diz que não revogou', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['logout'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout)).toMatchObject({ loggedOut: true, revoked: false });
+        expect(run.stderr).toContain('bearer [redacted]');
+        expect(run.stderr).not.toContain('exemplo-secreto');
+    });
+});
+
+describe('zoppy com servidor que devolve a credencial no meio de uma frase', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let env: NodeJS.ProcessEnv;
+
+    beforeEach(async () => {
+        api = await startFakeZoppyApi({ revocationFailure: 'não conheço {token} nesta loja' });
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-eco-'));
+        env = cliEnv(dir, api);
+    });
+
+    afterEach(async () => {
+        await api.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('E46 a credencial enviada some do aviso mesmo sem rótulo ao redor', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['logout'], env);
+
+        expect(run.code).toBe(0);
+        expect(run.stderr).toContain('não conheço [redacted] nesta loja');
+    });
+});
+
+describe('zoppy com servidor OAuth que omite scope na resposta do token', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let env: NodeJS.ProcessEnv;
+
+    beforeEach(async () => {
+        api = await startFakeZoppyApi({ omitScope: true });
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-scope-'));
+        env = cliEnv(dir, api);
+    });
+
+    afterEach(async () => {
+        await api.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('E41 login e whoami mostram o escopo pedido no authorize, inclusive depois do refresh', async () => {
+        const requested: string[] = ['mcp:operate', 'segments:read', 'segments:write'];
+
+        const login = await loginThroughBrowser(env);
+        api.expireAccessTokens();
+        const whoami = await runCli(['whoami'], env);
+
+        expect([login.code, whoami.code]).toEqual([0, 0]);
+        expect(JSON.parse(login.stdout).scopes).toEqual(requested);
+        expect(JSON.parse(whoami.stdout).scopes).toEqual(requested);
+    });
+
+    it('E42 sessão já gravada sem scope por uma versão anterior: whoami responde com a lista vazia', async () => {
+        await loginThroughBrowser(env);
+        vi.stubEnv('HOME', dir);
+        const store: SessionStore = new SessionStore(dir);
+        vi.unstubAllEnvs();
+        const data: StoreData = await store.read();
+        delete (data.sessions.custom as { scope?: string }).scope;
+        await store.write(data);
+
+        const run = await runCli(['whoami'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout).scopes).toEqual([]);
+    });
+});
+
+function lastErrorOf(run: CliRun): { message: string; exitCode: number } {
+    return JSON.parse(run.stderr.trim().split('\n').pop() as string).error;
+}

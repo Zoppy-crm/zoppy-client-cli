@@ -21,7 +21,7 @@ export function parseArgValue(raw: string): unknown {
 
 function splitPair(pair: string): [string, unknown] {
     const index: number = pair.indexOf('=');
-    if (index <= 0) throw new CliError(`--arg espera chave=valor, recebeu "${pair}".`, ExitCode.InvalidArgument);
+    if (index <= 0) throw new CliError(`--arg espera chave=valor, e um dos argumentos não tem chave ou "=".`, ExitCode.InvalidArgument);
     return [pair.slice(0, index), parseArgValue(pair.slice(index + 1))];
 }
 
@@ -54,8 +54,8 @@ function parseObject(text: string, source: string): Record<string, unknown> {
     let parsed: unknown;
     try {
         parsed = JSON.parse(text);
-    } catch (error) {
-        throw new CliError(`JSON inválido em ${source === '-' ? 'stdin' : source}: ${(error as Error).message}`, ExitCode.InvalidArgument);
+    } catch {
+        throw new CliError(`JSON inválido em ${source === '-' ? 'stdin' : source}.`, ExitCode.InvalidArgument);
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         throw new CliError(`--input precisa ser um objeto JSON com os argumentos da tool.`, ExitCode.InvalidArgument);

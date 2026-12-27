@@ -318,6 +318,16 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(lastErrorOf(run).message).not.toMatch(/^error:/);
     });
 
+    it('E43 credencial digitada num argumento inválido não volta no erro', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['call', 'list', '--arg', 'Authorization: Bearer exemplo-secreto'], env);
+
+        expect(run.code).toBe(2);
+        expect(run.stderr).toContain('Bearer [redacted]');
+        expect(run.stderr).not.toContain('exemplo-secreto');
+    });
+
     it('E40 --help e --version continuam em texto puro com exit 0 em modo JSON', async () => {
         const help = await runCli(['--json', 'call', '--help'], env);
         const version = await runCli(['--json', '--version'], env);

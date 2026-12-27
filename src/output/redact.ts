@@ -5,6 +5,7 @@ const REDACTED = '[redacted]';
  * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
  */
 const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
+const ERROR_SECRET_KEY = /token|secret|password|ticket|verifier|authorization|curl|confirmationid/i;
 
 /** `Authorization: Bearer x` / `Ticket x` keep the scheme so the log still says which credential went out. */
 export function redactHeaders(headers: Record<string, string>): Record<string, string> {
@@ -18,16 +19,24 @@ export function redactHeaders(headers: Record<string, string>): Record<string, s
 }
 
 /** Deep copy with every secret-looking key replaced; strings that look like a bearer header are masked too. */
-export function redactValue(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(redactValue);
-    if (typeof value === 'string') return value.replace(/\b(Bearer|Ticket)\s+\S+/g, `$1 ${REDACTED}`);
+export function redactValue(value: unknown, secretKey: RegExp = SECRET_KEY): unknown {
+    if (Array.isArray(value)) return value.map((item: unknown) => redactValue(item, secretKey));
+    if (typeof value === 'string') return redactText(value);
     if (typeof value !== 'object' || value === null) return value;
     return Object.fromEntries(
         Object.entries(value as Record<string, unknown>).map(([key, item]: [string, unknown]) => [
             key,
-            SECRET_KEY.test(key) ? REDACTED : redactValue(item)
+            secretKey.test(key) ? REDACTED : redactValue(item, secretKey)
         ])
     );
+}
+
+export function redactErrorDetails(details: unknown): unknown {
+    return redactValue(details, ERROR_SECRET_KEY);
+}
+
+export function redactText(text: string): string {
+    return text.replace(/\b(Bearer|Ticket)\s+\S+/g, `$1 ${REDACTED}`);
 }
 
 /** Query strings carry `code`/`state` on the OAuth redirect and could carry a token; same rule as bodies. */

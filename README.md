@@ -77,7 +77,7 @@ zoppy segments --help       # comandos do grupo, gerados do catálogo
 
 Tool cuja única entrada obrigatória é um texto também aceita o valor na posição: `zoppy tasks get <taskId>` é o mesmo que `zoppy tasks get --task-id <taskId>`. Propriedade chamada `no...` (que o terminal leria como negação de outra flag) ou com nome de flag global fica só no `--arg`.
 
-Tool nova publicada na Zoppy aparece como comando sem atualizar a CLI. O catálogo fica em cache em `~/.cache/zoppy/manifest.json` (ou `$XDG_CACHE_HOME/zoppy`, ou `$ZOPPY_CACHE_DIR`) por até 1 hora. Ele é relido quando muda o login, o escopo, a empresa ativa ou a versão da CLI, quando o comando digitado não está no cache e quando o servidor diz que a tool não existe. Para forçar a releitura, use `zoppy tools list --refresh`. Se o cache não puder ser gravado (disco cheio, sem permissão), o comando segue normalmente e a CLI avisa no stderr.
+Tool nova publicada na Zoppy aparece como comando sem atualizar a CLI. O catálogo fica em cache em `~/.cache/zoppy/manifest.json` (ou `$XDG_CACHE_HOME/zoppy`, ou `$ZOPPY_CACHE_DIR`) por até 1 hora. Ele é relido quando muda o login, o escopo, a empresa ativa ou a versão da CLI, quando o comando digitado não está no cache e quando o servidor diz que a tool não existe. Para forçar a releitura, use `zoppy tools list --refresh`. Se o cache não puder ser gravado (disco cheio, sem permissão), o comando segue normalmente e a CLI avisa no stderr; o catálogo anterior pode valer até a próxima releitura.
 
 ### Empresa ativa (operador Zoppy)
 

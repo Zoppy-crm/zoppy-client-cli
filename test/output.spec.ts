@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseFields, projectFields } from '../src/output/output.js';
-import { redactHeaders, redactUrl, redactValue } from '../src/output/redact.js';
+import { redactErrorDetails, redactHeaders, redactUrl, redactValue } from '../src/output/redact.js';
 
 describe('projectFields (--fields)', () => {
     it('O1 mantém só os caminhos pedidos, com a forma original; lista aplica o resto do caminho a cada item', () => {
@@ -66,6 +66,12 @@ describe('redação do --verbose', () => {
         expect(redactValue({ details: { confirmationId: 'conf-2', summary: 'Editar' } })).toEqual({
             details: { confirmationId: '[redacted]', summary: 'Editar' }
         });
+    });
+
+    it('R5 detalhe de erro perde as credenciais e mantém o código do erro', () => {
+        expect(redactErrorDetails([{ code: 'forbidden', access_token: 'a', note: 'Bearer xyz', confirmationId: 'conf-1' }])).toEqual([
+            { code: 'forbidden', access_token: '[redacted]', note: 'Bearer [redacted]', confirmationId: '[redacted]' }
+        ]);
     });
 
     it('R3 query string com code ou token é mascarada', () => {

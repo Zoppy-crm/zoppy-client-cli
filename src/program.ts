@@ -14,6 +14,7 @@ import { ENVIRONMENTS } from './config/environments.js';
 import { CLI_VERSION } from './config/version.js';
 import { CliError, ExitCode } from './output/exit-codes.js';
 import { resolveJsonMode } from './output/output.js';
+import { redactErrorDetails, redactText } from './output/redact.js';
 
 /** Commands that never need the catalog: they run without touching the network before their own action. */
 const FIXED_PATHS: readonly string[][] = [
@@ -203,12 +204,13 @@ function positiveInteger(value: string): number {
 function reportError(error: unknown, options: GlobalOptions): number {
     if (error instanceof CommanderError && COMMANDER_INFORMATIVE_CODES.includes(error.code)) return ExitCode.Ok;
     const cliError: CliError = toCliError(error);
+    const message: string = redactText(cliError.message);
     if (resolveJsonMode(options.json)) {
         process.stderr.write(
-            `${JSON.stringify({ error: { message: cliError.message, exitCode: cliError.exitCode, details: cliError.details } })}\n`
+            `${JSON.stringify({ error: { message, exitCode: cliError.exitCode, details: redactErrorDetails(cliError.details) } })}\n`
         );
     } else {
-        process.stderr.write(`Erro: ${cliError.message}\n`);
+        process.stderr.write(`Erro: ${message}\n`);
     }
     return cliError.exitCode;
 }

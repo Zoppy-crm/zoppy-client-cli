@@ -1,12 +1,16 @@
 import { InvalidArgumentError, Option } from 'commander';
-import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
+import { PollDirective, ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
 import { terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
 import { invokeTool } from './invoke.js';
+import { PROCESSING_STATUS } from './pending.js';
 
 export const GET_TASK = 'get_task';
+
+const POLL = 'poll';
+const FAILED_STATUS = 'FAILED';
 
 const ACTIVE_STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'creating']);
 const SUCCESS_STATUSES: ReadonlySet<string> = new Set(['completed', 'created']);
@@ -21,6 +25,12 @@ export interface TaskView {
     statusLabel?: string;
     progress?: { step?: number; toolName?: string | null; text?: string | null } | null;
     failureReason?: string | null;
+}
+
+interface AsyncOperation {
+    status?: unknown;
+    requestId?: unknown;
+    reason?: unknown;
 }
 
 export interface FollowDeps {
@@ -154,26 +164,30 @@ export function progressLine(task: TaskView): string {
 
 export async function followPoll(
     ctx: CommandContext,
+    origin: ToolManifestItem,
+    args: Record<string, unknown>,
     first: ToolCallResult,
     deps: FollowDeps = defaultFollowDeps
 ): Promise<{ result: ToolCallResult; stopped: boolean }> {
     let result: ToolCallResult = first;
-    if (!result.poll) return { result, stopped: false };
+    const requested: PollDirective | undefined = origin.name === POLL ? { tool: POLL, arguments: args } : undefined;
+    let directive: PollDirective | undefined = nextDirective(result, requested);
+    if (!directive) return { result, stopped: false };
     const interruption: Interruption = deps.interruption();
     let failures = 0;
     try {
-        for (let round = 0; result.poll; round += 1) {
-            const directive: NonNullable<ToolCallResult['poll']> = result.poll;
+        for (let round = 0; directive; round += 1) {
+            const current: PollDirective = directive;
             if (round >= MAX_POLL_ROUNDS) {
                 throw new CliError('O resultado ainda não ficou pronto. Repita o poll mais tarde.', ExitCode.Transient, {
-                    poll: directive
+                    poll: current
                 });
             }
-            printProgress(`Aguardando o resultado (${String(directive.arguments.job ?? directive.tool)})...`, ctx.output);
+            printProgress(`Aguardando o resultado (${String(current.arguments.job ?? current.tool)})...`, ctx.output);
             await deps.sleep(POLL_PAUSE_MS, interruption);
-            if (interruption.stopped) throw stoppedPolling(directive);
+            if (interruption.stopped) throw stoppedPolling(current);
             const tool: ToolManifestItem = {
-                name: directive.tool,
+                name: current.tool,
                 domain: 'jobs',
                 cliPath: 'jobs.poll',
                 effect: 'read',
@@ -181,14 +195,15 @@ export async function followPoll(
                 inputSchema: {}
             };
             try {
-                result = await invokeTool(ctx, tool, directive.arguments, false, terminalIo(), interruption.abort);
+                result = await invokeTool(ctx, tool, current.arguments, false, terminalIo(), interruption.abort);
+                directive = nextDirective(result, current);
                 failures = 0;
             } catch (error) {
-                if (interrupted(error, interruption)) throw stoppedPolling(directive);
+                if (interrupted(error, interruption)) throw stoppedPolling(current);
                 if (!isTransient(error) || ++failures > MAX_TRANSIENT_FAILURES) throw error;
                 printProgress(`Falha temporária no poll (${(error as Error).message}); tentando de novo.`, ctx.output);
             }
-            if (interruption.stopped && result.poll) throw stoppedPolling(result.poll);
+            if (interruption.stopped && directive) throw stoppedPolling(directive);
         }
         return { result, stopped: interruption.stopped };
     } finally {
@@ -196,11 +211,27 @@ export async function followPoll(
     }
 }
 
+function nextDirective(result: ToolCallResult, current: PollDirective | undefined): PollDirective | undefined {
+    if (result.poll) return result.poll;
+    return operationOf(result).status === PROCESSING_STATUS ? current : undefined;
+}
+
+export function operationFailure(result: ToolCallResult): CliError | undefined {
+    const { status, requestId, reason }: AsyncOperation = operationOf(result);
+    if (status !== FAILED_STATUS || typeof requestId !== 'string') return undefined;
+    const cause: string = typeof reason === 'string' && reason ? `: ${reason.replace(/\.+$/, '')}` : '';
+    return new CliError(`A operação falhou no servidor${cause}.`, ExitCode.Generic, { requestId, status, reason });
+}
+
+function operationOf(result: ToolCallResult): AsyncOperation {
+    return (result.data ?? {}) as AsyncOperation;
+}
+
 export function stoppedWithResult(): CliError {
     return new CliError('Interrompido quando o resultado final já tinha chegado; ele está na saída.', ExitCode.Interrupted);
 }
 
-function stoppedPolling(directive: NonNullable<ToolCallResult['poll']>): CliError {
+function stoppedPolling(directive: PollDirective): CliError {
     const args: string = Object.entries(directive.arguments)
         .map(([key, value]: [string, unknown]) => `--arg ${key}=${String(value)}`)
         .join(' ');

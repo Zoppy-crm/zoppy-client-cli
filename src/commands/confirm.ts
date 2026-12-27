@@ -10,13 +10,17 @@ export interface ConfirmIo {
     ask(question: string): Promise<string>;
 }
 
+export function asksBeforeRunning(tool: ToolManifestItem): boolean {
+    return !UNGATED_EFFECTS.has(tool.effect);
+}
+
 export async function confirmEffect(
     tool: ToolManifestItem,
     yes: boolean,
     io: ConfirmIo = terminalIo(),
     company?: ActiveCompany | null
 ): Promise<void> {
-    if (yes || UNGATED_EFFECTS.has(tool.effect)) return;
+    if (yes || !asksBeforeRunning(tool)) return;
     const label: string = effectLabel(tool.effect);
     if (!io.interactive) {
         throw new CliError(`${label}: ${tool.name}. Repita com --yes para confirmar.`, ExitCode.Forbidden);

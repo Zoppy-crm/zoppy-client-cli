@@ -13,7 +13,8 @@ export interface ActiveCompany {
 
 export const MANIFEST_TTL_MS: number = 60 * 60 * 1000;
 
-const HIDDEN_PROPERTIES: readonly string[] = ['confirmationId'];
+const CONFIRMATION_PROPERTY = 'confirmationId';
+const HIDDEN_PROPERTIES: readonly string[] = [CONFIRMATION_PROPERTY];
 
 export class ManifestService {
     private cacheFailureReported = false;
@@ -55,6 +56,11 @@ export class ManifestService {
 
     public async lookup(match: (tool: ToolManifestItem) => boolean): Promise<ToolManifestItem | undefined> {
         return (await this.tools()).find(match) ?? (await this.tools({ refresh: true })).find(match);
+    }
+
+    public async confirmsRemotely(name: string): Promise<boolean> {
+        const current: ToolManifestItem[] = await this.tools({ refresh: true });
+        return current.some((tool: ToolManifestItem) => tool.name === name && tool.confirmsRemotely === true);
     }
 
     public async forget(env: string): Promise<void> {
@@ -143,5 +149,5 @@ function withoutHiddenProperties(tool: ToolManifestItem): ToolManifestItem {
     const required: unknown = tool.inputSchema.required;
     const schema: Record<string, unknown> = { ...tool.inputSchema, properties: visible };
     if (Array.isArray(required)) schema.required = required.filter((name: unknown) => !HIDDEN_PROPERTIES.includes(String(name)));
-    return { ...tool, inputSchema: schema };
+    return { ...tool, inputSchema: schema, confirmsRemotely: CONFIRMATION_PROPERTY in properties };
 }

@@ -3,7 +3,7 @@ import { CliError } from '../output/exit-codes.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
-import { followPoll, GET_TASK, stoppedWithResult, taskFailure, watchTask } from './follow.js';
+import { followPoll, GET_TASK, operationFailure, stoppedWithResult, taskFailure, watchTask } from './follow.js';
 import { invokeTool } from './invoke.js';
 import { pendingWrite } from './pending.js';
 
@@ -75,9 +75,10 @@ export async function runToolCommand(
     }
     const first: ToolCallResult = await invokeTool(ctx, tool, args, yes);
     stopIfPending(ctx, tool, first);
-    const { result, stopped } = await followPoll(ctx, first);
+    const { result, stopped } = await followPoll(ctx, tool, args, first);
     printResult(ctx, result);
-    if (stopped) throw stoppedWithResult();
+    const failure: CliError | undefined = stopped ? stoppedWithResult() : operationFailure(result);
+    if (failure) throw failure;
 }
 
 export function stopIfPending(ctx: CommandContext, tool: ToolManifestItem, result: ToolCallResult): void {

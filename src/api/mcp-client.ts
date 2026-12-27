@@ -13,6 +13,7 @@ export interface ToolManifestItem {
     description: string;
     inputSchema: Record<string, unknown>;
     annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+    confirmsRemotely?: boolean;
 }
 
 interface ApiCall {
@@ -28,10 +29,15 @@ interface Authorization {
     token: string;
 }
 
+export interface PollDirective {
+    tool: string;
+    arguments: Record<string, unknown>;
+}
+
 export interface ToolCallResult {
     data: unknown;
     activeCompany: { id: string; name: string } | null;
-    poll?: { tool: string; arguments: Record<string, unknown> };
+    poll?: PollDirective;
 }
 
 export interface ConfirmationChallenge {

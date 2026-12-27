@@ -23,6 +23,8 @@ export interface FakeCall {
     confirmationId?: string;
 }
 
+export type JobOutcome = 'READY' | 'FAILED';
+
 export interface FakeOptions {
     accessTtlSeconds?: number;
     serverMaxBytes?: number;
@@ -31,6 +33,8 @@ export interface FakeOptions {
     hangingTools?: string[];
     persona?: 'ADMIN' | 'GLOBAL';
     mapping?: 'READY' | 'FAILED' | 'ANALYZING';
+    job?: JobOutcome;
+    jobBornFinished?: boolean;
     omitScope?: boolean;
     revocationFailure?: string;
 }
@@ -176,6 +180,14 @@ const DYNAMIC_TOOL: FakeTool = {
     }
 };
 
+const isSensitive = (tool: FakeTool): boolean => tool.effect === 'live' || tool.effect === 'irreversible';
+
+const withConfirmationId = (tool: FakeTool): FakeTool => {
+    if (!isSensitive(tool)) return tool;
+    const properties = { ...(tool.inputSchema.properties as Record<string, unknown> | undefined), confirmationId: { type: 'string' } };
+    return { ...tool, inputSchema: { ...tool.inputSchema, properties } };
+};
+
 const COMPANIES = [
     { id: 'c0ffee00-0000-4000-8000-000000000001', name: 'Loja Exemplo' },
     { id: 'c0ffee00-0000-4000-8000-000000000002', name: 'Outra Loja' }
@@ -196,7 +208,9 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
         tickets: new Set(),
         mappingReads: 0,
         hanging: 0,
-        mapping: options.mapping ?? 'READY'
+        mapping: options.mapping ?? 'READY',
+        job: options.job ?? 'READY',
+        jobBornFinished: options.jobBornFinished === true
     };
     const uploads: FakeUpload[] = [];
     const maxBytes: number = 25 * 1024 * 1024;
@@ -333,7 +347,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                 activeCompany ? tools : tools.filter((tool: FakeTool) => tool.domain === 'conta' || tool.name === 'whoami');
             if (url.pathname === '/api/mcp/tools' && req.method === 'GET') {
                 manifestReads += 1;
-                return send(200, visible());
+                return send(200, visible().map(withConfirmationId));
             }
             const name = decodeURIComponent(url.pathname.replace('/api/mcp/tools/', ''));
             const parsed = JSON.parse(body || '{}') as { arguments?: Record<string, unknown>; confirmationId?: string };
@@ -348,7 +362,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                     statusCode: 404
                 });
             }
-            if (tool.effect === 'live' || tool.effect === 'irreversible' || (tool.name === 'update_workflow' && args.id === 'wf-ativo')) {
+            if (isSensitive(tool) || (tool.name === 'update_workflow' && args.id === 'wf-ativo')) {
                 const fingerprint = JSON.stringify([name, args]);
                 const id = parsed.confirmationId;
                 if (!id || pending.get(id) !== fingerprint || stale) {
@@ -473,6 +487,13 @@ interface WorkState {
     mappingReads: number;
     hanging: number;
     mapping: 'READY' | 'FAILED' | 'ANALYZING';
+    job: JobOutcome;
+    jobBornFinished: boolean;
+}
+
+function finishedJob(outcome: JobOutcome, requestId: unknown): Record<string, unknown> {
+    if (outcome === 'FAILED') return { status: outcome, requestId, reason: 'A geração não encontrou público.' };
+    return { status: outcome, requestId, data: { campaignId: 'camp-1', name: 'Volta às aulas' } };
 }
 
 const TASK_STEPS = ['Lendo as vendas do mês', 'Comparando com o mês anterior'];
@@ -499,6 +520,7 @@ function answerWork(
         return reply({ task: taskView(String(args.taskId), task, name) });
     }
     if (name === 'generate_campaign') {
+        if (work.jobBornFinished) return reply(finishedJob(work.job, 'req-1'));
         return reply(
             { status: 'PROCESSING', requestId: 'req-1' },
             { poll: { tool: 'poll', arguments: { job: 'campaign', requestId: 'req-1' } } }
@@ -506,8 +528,8 @@ function answerWork(
     }
     if (name === 'poll') {
         work.polls += 1;
-        if (work.polls < 3) return reply({ status: 'PROCESSING', requestId: args.requestId }, { poll: { tool: 'poll', arguments: args } });
-        return reply({ status: 'COMPLETED', result: { campaignId: 'camp-1', name: 'Volta às aulas' } });
+        if (work.polls < 3) return reply({ status: 'PROCESSING', requestId: args.requestId });
+        return reply(finishedJob(work.job, args.requestId));
     }
     if (name === 'list_recipes')
         return reply({ recipes: RECIPES.map(({ key, name: title, whenToUse }) => ({ key, name: title, whenToUse })) });

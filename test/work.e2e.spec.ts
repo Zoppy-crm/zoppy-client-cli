@@ -115,7 +115,7 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         expect(JSON.parse(run.stdout).data).toEqual({
             status: 'READY',
             requestId: 'req-1',
-            data: { campaignId: 'camp-1', name: 'Volta às aulas' }
+            result: { campaignId: 'camp-1', name: 'Volta às aulas' }
         });
         expect(api.calls.map((call) => call.name)).toEqual(['generate_campaign', 'poll', 'poll', 'poll']);
         expect(api.calls.at(-1)?.args).toEqual({ job: 'campaign', requestId: 'req-1' });
@@ -171,6 +171,22 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
 
         expect(run.code).toBe(130);
         expect(api.manifestReads()).toBe(1);
+    });
+
+    it('W5f Ctrl+C já na primeira consulta de zoppy call poll: sai 130 e diz como retomar', async () => {
+        await start({ hangingTools: ['poll'] });
+
+        const run: CliRun = await runCliInterrupted(
+            ['call', 'poll', '--arg', 'job=campaign', '--arg', 'requestId=req-1'],
+            env,
+            () => api.hangingCalls() > 0
+        );
+
+        expect(run.code).toBe(130);
+        expect(lastJsonLine(run.stderr).error).toMatchObject({
+            message: expect.stringContaining('zoppy call poll --arg job=campaign --arg requestId=req-1'),
+            details: { poll: { tool: 'poll', arguments: { job: 'campaign', requestId: 'req-1' } } }
+        });
     });
 
     it('W6 (C7) imports upload: abre o ticket, manda o multipart e devolve o mapeamento com o ID do rascunho', async () => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
 import { CommandContext } from '../src/commands/context.js';
-import { followPoll, FollowDeps } from '../src/commands/follow.js';
+import { followPoll, FollowDeps, operationFailure, pollNow } from '../src/commands/follow.js';
 import { runToolCommand } from '../src/commands/tools.js';
 import { CliError } from '../src/output/exit-codes.js';
 
@@ -14,10 +14,12 @@ const tool = (name: string): ToolManifestItem => ({
     inputSchema: {}
 });
 
+type Follow = (ctx: CommandContext, deps: FollowDeps) => Promise<{ result: ToolCallResult; stopped: boolean }>;
+
 const poll = { tool: 'poll', arguments: { job: 'campaign', requestId: 'req-1' } };
 const processing: ToolCallResult = { data: { status: 'PROCESSING' }, activeCompany: null, poll };
 const stillProcessing: ToolCallResult = { data: { status: 'PROCESSING', requestId: 'req-1' }, activeCompany: null };
-const finished: ToolCallResult = { data: { status: 'READY', requestId: 'req-1', data: { campaignId: 'camp-1' } }, activeCompany: null };
+const finished: ToolCallResult = { data: { status: 'READY', requestId: 'req-1', result: { campaignId: 'camp-1' } }, activeCompany: null };
 const task = (status: string): ToolCallResult => ({ data: { task: { id: 'task-1', status } }, activeCompany: null });
 
 describe('Ctrl+C depois que a leitura respondeu, enquanto a CLI ainda grava a empresa vista', () => {
@@ -70,7 +72,10 @@ describe('Ctrl+C depois que a leitura respondeu, enquanto a CLI ainda grava a em
 });
 
 describe('espera de uma operação que não termina', () => {
-    it('F4 para no limite de 30 consultas com exit 7 e a diretiva original para repetir depois', async () => {
+    it.each<[string, Follow]>([
+        ['de uma tool assíncrona', (ctx: CommandContext, deps: FollowDeps): ReturnType<Follow> => followPoll(ctx, processing, deps)],
+        ['do próprio poll', (ctx: CommandContext, deps: FollowDeps): ReturnType<Follow> => pollNow(ctx, poll.arguments, deps)]
+    ])('F4 a partir %s, para no limite de 30 consultas com exit 7 e a diretiva para repetir depois', async (_origin, follow) => {
         let calls = 0;
         const ctx = {
             output: { json: true, quiet: true },
@@ -87,10 +92,20 @@ describe('espera de uma operação que não termina', () => {
             })
         };
 
-        const error = (await followPoll(ctx, tool('generate_campaign'), {}, processing, deps).catch((e: unknown) => e)) as CliError;
+        const error = (await follow(ctx, deps).catch((e: unknown) => e)) as CliError;
 
         expect(error.exitCode).toBe(7);
         expect(error.details).toEqual({ poll });
         expect(calls).toBe(30);
+    });
+});
+
+describe('resposta que só parece uma operação', () => {
+    it('F5 PROCESSING sem diretiva, em tool que não é poll: devolve a resposta sem consultar', async () => {
+        await expect(followPoll({} as CommandContext, stillProcessing)).resolves.toEqual({ result: stillProcessing, stopped: false });
+    });
+
+    it.each([undefined, ''])('F6 FAILED sem requestId (%j) não vira falha de operação', (requestId) => {
+        expect(operationFailure({ data: { status: 'FAILED', requestId }, activeCompany: null })).toBeUndefined();
     });
 });

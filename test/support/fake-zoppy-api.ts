@@ -493,7 +493,7 @@ interface WorkState {
 
 function finishedJob(outcome: JobOutcome, requestId: unknown): Record<string, unknown> {
     if (outcome === 'FAILED') return { status: outcome, requestId, reason: 'A geração não encontrou público.' };
-    return { status: outcome, requestId, data: { campaignId: 'camp-1', name: 'Volta às aulas' } };
+    return { status: outcome, requestId, result: { campaignId: 'camp-1', name: 'Volta às aulas' } };
 }
 
 const TASK_STEPS = ['Lendo as vendas do mês', 'Comparando com o mês anterior'];

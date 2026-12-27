@@ -107,7 +107,7 @@ describe('invokeTool', () => {
         await invokeTool(ctx, tool('delete_segment', 'irreversible'), {}, true, io);
 
         expect(io.questions).toEqual([]);
-        expect(state.calls.at(-1)).toBe(confirmsRemotely ? 'conf-1' : undefined);
+        expect(state.calls).toEqual(confirmsRemotely ? [undefined, 'conf-1'] : [undefined]);
     });
 
     it('I2 não ao desafio do servidor cancela com 4 sem repetir a chamada', async () => {

@@ -228,7 +228,19 @@ describe('ManifestService', () => {
     });
 
     it('M17 tool que saiu do catálogo não conta como confirmada pelo servidor', async () => {
-        expect(await service.confirmsRemotely('delete_segment')).toBe(false);
+        const removed: ToolManifestItem = {
+            ...tool,
+            name: 'delete_segment',
+            effect: 'irreversible',
+            inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } } }
+        };
+        const answers: ToolManifestItem[][] = [[removed], [tool]];
+        const mcp = { listTools: async () => answers.shift() } as unknown as McpClient;
+        const catalog = new ManifestService(new ManifestCache(dir), mcp, { current: async () => session } as unknown as SessionManager);
+        await catalog.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await catalog.tools();
+
+        expect(await catalog.confirmsRemotely('delete_segment')).toBe(false);
     });
 
     it('M4 cachedTools não busca na rede', async () => {

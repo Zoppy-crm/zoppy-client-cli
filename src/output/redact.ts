@@ -4,17 +4,19 @@ const REDACTED = '[redacted]';
  * Keys whose values are credentials anywhere they show up: OAuth forms and responses, upload tickets, PKCE, and the
  * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
  */
-const SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|^code$|authorization|curl|confirmation_?id/i;
-const ERROR_SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmation_?id/i;
+const SECRET_KEY = /token(?!_?type)|secret|password|^(?:upload_?)?ticket$|verifier|^code$|authorization|curl|confirmation_?id/i;
+const ERROR_SECRET_KEY = /token(?!_?type)|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmation_?id/i;
 const OAUTH_FORM_CREDENTIAL_FIELD = /(?:token|secret|verifier)$|^code$/i;
 const CREDENTIAL_FIELD = /(?:token|secret|password|verifier|confirmation_?id)$|^(?:upload_?)?ticket$|^authorization$/i;
+const ANY_SCHEME = /^\S+\s+/;
+const KNOWN_SCHEME = /^(?:bearer|basic|ticket)\s+/i;
 const MIN_CREDENTIAL_LENGTH = 8;
 const seenCredentials: Set<string> = new Set();
 const QUOTED_AUTHORIZATION =
-    /(?<prefix>\bauthorization\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?<scheme>(?:bearer|basic|ticket)\s+)?(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
+    /(?<prefix>\bauthorization\\*["']?\s*[:=]\s*(?<open>\\*["']))(?<scheme>(?:bearer|basic|ticket)\s+)?(?:(?!(?<!\\)\k<open>)[^\r\n])+/gi;
 const AUTHORIZATION_LINE = /(?<prefix>\bauthorization\\*["']?[ \t]*[:=][ \t]*)(?<scheme>(?:bearer|basic|ticket)[ \t]+)?[^\s"'\\][^\r\n]*/gi;
 const QUOTED_SECRET =
-    /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
+    /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*(?<open>\\*["']))(?:(?!(?<!\\)\k<open>)[^\r\n])+/gi;
 const PLAIN_SECRET =
     /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*)[^\s"'\\&][^&\r\n]*/gi;
 const BEARER_CREDENTIAL = /\b(?<prefix>bearer(?:\\*["']?\s*[:=]\s*|\s+)\\*["']?)[^\s"'\\]+/gi;
@@ -40,7 +42,7 @@ function rememberFields(value: unknown, field: RegExp): void {
 }
 
 function credentialOf(key: string, value: string): string {
-    return key.toLowerCase() === 'authorization' ? value.slice(value.indexOf(' ') + 1) : value;
+    return value.trim().replace(key.toLowerCase() === 'authorization' ? ANY_SCHEME : KNOWN_SCHEME, '');
 }
 
 function rememberCredential(credential: string): void {
@@ -71,7 +73,7 @@ export function redactValue(value: unknown, secretKey: RegExp = SECRET_KEY): unk
     if (typeof value !== 'object' || value === null) return value;
     return Object.fromEntries(
         Object.entries(value as Record<string, unknown>).map(([key, item]: [string, unknown]) => [
-            key,
+            redactText(key),
             secretKey.test(key) ? REDACTED : redactValue(item, secretKey)
         ])
     );
@@ -98,5 +100,5 @@ export function redactUrl(url: string): string {
     parsed.searchParams.forEach((_value: string, key: string) => {
         if (SECRET_KEY.test(key)) parsed.searchParams.set(key, REDACTED);
     });
-    return parsed.toString();
+    return maskSeenCredentials(parsed.toString());
 }

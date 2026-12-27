@@ -3,7 +3,7 @@ import { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { request } from '../src/api/http.js';
 import { CliError } from '../src/output/exit-codes.js';
-import { redactText } from '../src/output/redact.js';
+import { redactErrorDetails, redactText, redactUrl, redactValue } from '../src/output/redact.js';
 
 describe('request', () => {
     let server: Server | undefined;
@@ -35,7 +35,8 @@ describe('request', () => {
                     data: {
                         ticket: 'recebido-ticket-a',
                         authorization: 'recebida-aut-e',
-                        nested: { Authorization: 'Bearer recebida-aut-f' }
+                        token: 'Bearer recebido-token-g',
+                        nested: { Authorization: 'Bearer  recebida-aut-f' }
                     },
                     confirmationId: 'recebida-conf-b',
                     averageTicket: 'ticket-medio-120',
@@ -55,6 +56,10 @@ describe('request', () => {
             'eco ([redacted]), <[redacted]>, [[redacted]] e [redacted]'
         );
         expect(redactText('eco recebida-aut-e e recebida-aut-f')).toBe('eco [redacted] e [redacted]');
+        expect(redactText('eco (recebido-token-g)')).toBe('eco ([redacted])');
+        expect(redactErrorDetails({ 'recebido-ticket-a': 'inválido' })).toEqual({ '[redacted]': 'inválido' });
+        expect(redactValue({ campo: { 'recebido-ticket-a': 1 } })).toEqual({ campo: { '[redacted]': 1 } });
+        expect(redactUrl('https://exemplo.test/envios/recebido-ticket-a')).toBe('https://exemplo.test/envios/[redacted]');
         expect(redactText('BUSINESS_ERROR, authorization_code e ticket-medio-120')).toBe(
             'BUSINESS_ERROR, authorization_code e ticket-medio-120'
         );

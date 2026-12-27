@@ -92,6 +92,7 @@ describe('redação do --verbose', () => {
             ticketMedio: 120
         });
         expect(redactValue({ ticket: 't', ticketMedio: 120 })).toEqual({ ticket: '[redacted]', ticketMedio: 120 });
+        expect(redactValue({ access_token: 'a', token_type: 'Bearer' })).toEqual({ access_token: '[redacted]', token_type: 'Bearer' });
     });
 
     it.each([
@@ -109,7 +110,14 @@ describe('redação do --verbose', () => {
         ['cabeçalho com várias partes', 'Authorization: Digest username="u", response="r"', 'Authorization: [redacted]'],
         ['cabeçalho em JSON', '{"Authorization":"Bearer abc","id":1}', '{"Authorization":"Bearer [redacted]","id":1}'],
         ['ticket em JSON', 'corpo {"ticket":"tkt_01","id":1}', 'corpo {"ticket":"[redacted]","id":1}'],
-        ['token em JSON escapado', '{\\"refresh_token\\":\\"abc\\"', '{\\"refresh_token\\":\\"[redacted]'],
+        ['token em JSON escapado', '{\\"refresh_token\\":\\"abc\\"', '{\\"refresh_token\\":\\"[redacted]\\"'],
+        [
+            'JSON escapado mantém os campos seguintes',
+            '{\\"token\\":\\"abc\\",\\"descricao\\":\\"ticket médio\\"}',
+            '{\\"token\\":\\"[redacted]\\",\\"descricao\\":\\"ticket médio\\"}'
+        ],
+        ['aspas internas não encerram a credencial', '{"token":"abc\\"def","id":1}', '{"token":"[redacted]","id":1}'],
+        ['aspas que abrem escapadas e não fecham', 'token: \\"abc" def', 'token: \\"[redacted]'],
         ['token em formulário', 'refresh_token=abc&grant_type=refresh_token', 'refresh_token=[redacted]&grant_type=refresh_token'],
         ['ticketMedio em JSON', '{"ticketMedio":120}', '{"ticketMedio":120}'],
         ['ticket curto com prefixo', 'use Ticket tkt_abc agora', 'use Ticket [redacted] agora'],

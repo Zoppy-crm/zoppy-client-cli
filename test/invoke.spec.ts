@@ -35,7 +35,7 @@ interface FakeState {
     observed: unknown[];
 }
 
-function fakeContext(answers: Array<ToolCallResult | Error>): { ctx: CommandContext; state: FakeState } {
+function fakeContext(answers: Array<ToolCallResult | Error>, confirmsRemotely: boolean = true): { ctx: CommandContext; state: FakeState } {
     const state: FakeState = { calls: [], forgottenBeforeCall: [], invalidated: 0, forgotten: 0, observed: [] };
     const ctx = {
         output: { json: true, quiet: true },
@@ -51,6 +51,7 @@ function fakeContext(answers: Array<ToolCallResult | Error>): { ctx: CommandCont
         manifest: {
             activeCompany: async () => ({ id: 'c-1', name: 'Loja Exemplo' }),
             observeCompany: async (company: unknown) => void state.observed.push(company),
+            confirmsRemotely: async () => confirmsRemotely,
             invalidate: async () => void (state.invalidated += 1),
             forgetCurrent: async () => void (state.forgotten += 1)
         }
@@ -66,24 +67,52 @@ const terminal = (answer: string): ConfirmIo & { questions: string[] } => {
 const ok: ToolCallResult = { data: { ok: true }, activeCompany: { id: 'c-1', name: 'Loja Exemplo' } };
 
 describe('invokeTool', () => {
-    it('I1 no terminal, depois do sim ao efeito estático, o desafio do servidor é perguntado com resumo, impacto e empresa', async () => {
+    it('I1 no terminal, quando o servidor confirma a tool, só a pergunta dele aparece, com resumo, impacto e empresa', async () => {
         const { ctx, state } = fakeContext([challenge('conf-1'), ok]);
         const io = terminal('s');
 
         await invokeTool(ctx, tool('accept_opportunity', 'live'), {}, false, io);
 
-        expect(io.questions).toHaveLength(2);
+        expect(io.questions).toHaveLength(1);
+        expect(io.questions[0]).toContain('Editar o modelo em uso "Boas-vindas".');
+        expect(io.questions[0]).toContain('Muda as próximas mensagens.');
         expect(io.questions[0]).toContain('Empresa ativa: Loja Exemplo (c-1)');
-        expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
-        expect(io.questions[1]).toContain('Muda as próximas mensagens.');
-        expect(io.questions[1]).toContain('Empresa ativa: Loja Exemplo (c-1)');
         expect(state.calls).toEqual([undefined, 'conf-1']);
+    });
+
+    it.each(['live', 'irreversible', 'destructive'])(
+        'I14 no terminal, quando o servidor não confirma a tool %s, só a pergunta da CLI aparece e o não impede a chamada',
+        async (effect: string) => {
+            const accepted = fakeContext([ok], false);
+            const refused = fakeContext([ok], false);
+            const yes = terminal('s');
+            const no = terminal('n');
+            const sensitive = tool('delete_segment', effect as ToolManifestItem['effect']);
+
+            await invokeTool(accepted.ctx, sensitive, {}, false, yes);
+            const error = await invokeTool(refused.ctx, sensitive, {}, false, no).catch((e: unknown) => e);
+
+            expect([yes.questions.length, no.questions.length]).toEqual([1, 1]);
+            expect(yes.questions[0]).toContain('Empresa ativa: Loja Exemplo (c-1)');
+            expect(accepted.state.calls).toEqual([undefined]);
+            expect((error as CliError).exitCode).toBe(4);
+            expect(refused.state.calls).toEqual([]);
+        }
+    );
+
+    it.each([true, false])('I15 --yes não pergunta nada, com o servidor confirmando ou não (%s)', async (confirmsRemotely: boolean) => {
+        const { ctx, state } = fakeContext(confirmsRemotely ? [challenge('conf-1'), ok] : [ok], confirmsRemotely);
+        const io = terminal('n');
+
+        await invokeTool(ctx, tool('delete_segment', 'irreversible'), {}, true, io);
+
+        expect(io.questions).toEqual([]);
+        expect(state.calls).toEqual(confirmsRemotely ? [undefined, 'conf-1'] : [undefined]);
     });
 
     it('I2 não ao desafio do servidor cancela com 4 sem repetir a chamada', async () => {
         const { ctx, state } = fakeContext([challenge('conf-1'), ok]);
-        let answers = 0;
-        const io: ConfirmIo = { interactive: true, ask: async () => (++answers === 1 ? 's' : 'n') };
+        const io = terminal('n');
 
         const error = await invokeTool(ctx, tool('accept_opportunity', 'live'), {}, false, io).catch((e: unknown) => e);
 
@@ -186,7 +215,10 @@ describe('invokeTool com o login refeito em outro terminal', () => {
 
     const contextAnswering = async (answer: () => ToolCallResult): Promise<CommandContext> => {
         const sessions = new SessionManager({ read: async () => data } as unknown as SessionStore, undefined);
-        const mcp = { callTool: async () => ((calls += 1), answer()) } as unknown as McpClient;
+        const mcp = {
+            callTool: async () => ((calls += 1), answer()),
+            listTools: async () => [tool('assume_company', 'live')]
+        } as unknown as McpClient;
         const manifest = new ManifestService(
             new ManifestCache(dir),
             mcp,

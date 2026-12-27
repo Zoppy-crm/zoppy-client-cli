@@ -2,7 +2,7 @@ import { ConfirmationRequiredError, ToolCallResult, ToolManifestItem } from '../
 import { ActiveCompany } from '../manifest/manifest-service.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
-import { ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
+import { asksBeforeRunning, ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
 import { pendingWrite } from './pending.js';
 
@@ -18,7 +18,7 @@ export async function invokeTool(
     io: ConfirmIo = terminalIo(),
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
-    await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany());
+    if (!(await serverAsks(ctx, tool, yes, io))) await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany());
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -40,6 +40,11 @@ export async function invokeTool(
             { summary, impact, effect }
         );
     }
+}
+
+async function serverAsks(ctx: CommandContext, tool: ToolManifestItem, yes: boolean, io: ConfirmIo): Promise<boolean> {
+    if (yes || !io.interactive || !asksBeforeRunning(tool)) return false;
+    return ctx.manifest.confirmsRemotely(tool.name);
 }
 
 async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () => Promise<ToolCallResult>): Promise<ToolCallResult> {

@@ -112,10 +112,52 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         const run: CliRun = await runCli(['campaigns', 'generate', '--goal', 'volta às aulas'], env);
 
         expect(run.code).toBe(0);
-        expect(JSON.parse(run.stdout).data).toEqual({ status: 'COMPLETED', result: { campaignId: 'camp-1', name: 'Volta às aulas' } });
+        expect(JSON.parse(run.stdout).data).toEqual({
+            status: 'READY',
+            requestId: 'req-1',
+            result: { campaignId: 'camp-1', name: 'Volta às aulas' }
+        });
         expect(api.calls.map((call) => call.name)).toEqual(['generate_campaign', 'poll', 'poll', 'poll']);
         expect(api.calls.at(-1)?.args).toEqual({ job: 'campaign', requestId: 'req-1' });
         expect(run.stderr).toContain('Aguardando o resultado (campaign)');
+    });
+
+    it.each([
+        ['depois de esperar', false, 3],
+        ['já na primeira resposta', true, 0]
+    ])('W5c operação que falha %s: resposta no stdout, motivo no erro e exit 1', async (_case, jobBornFinished, polls) => {
+        await start({ job: 'FAILED', jobBornFinished });
+
+        const run: CliRun = await runCli(['campaigns', 'generate', '--goal', 'volta às aulas'], env);
+
+        expect(run.code).toBe(1);
+        expect(JSON.parse(run.stdout).data).toMatchObject({ status: 'FAILED', requestId: 'req-1' });
+        expect(lastJsonLine(run.stderr).error).toEqual({
+            message: 'A operação falhou no servidor: A geração não encontrou público.',
+            exitCode: 1,
+            details: { requestId: 'req-1', status: 'FAILED', reason: 'A geração não encontrou público.' }
+        });
+        expect(api.calls.filter((call) => call.name === 'poll')).toHaveLength(polls);
+    });
+
+    it('W5d operação que já nasce pronta: resultado no stdout, exit 0 e nenhuma consulta', async () => {
+        await start({ jobBornFinished: true });
+
+        const run: CliRun = await runCli(['campaigns', 'generate', '--goal', 'volta às aulas'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout).data.status).toBe('READY');
+        expect(api.calls.map((call) => call.name)).toEqual(['generate_campaign']);
+    });
+
+    it('W5e o comando sugerido para buscar o resultado também espera até ele ficar pronto', async () => {
+        await start();
+
+        const run: CliRun = await runCli(['call', 'poll', '--arg', 'job=campaign', '--arg', 'requestId=req-1'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout).data.status).toBe('READY');
+        expect(api.calls.map((call) => call.name)).toEqual(['poll', 'poll', 'poll']);
     });
 
     it('W5b Ctrl+C esperando o resultado de uma tool assíncrona: sai 130 sem reler o catálogo', async () => {
@@ -129,6 +171,22 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
 
         expect(run.code).toBe(130);
         expect(api.manifestReads()).toBe(1);
+    });
+
+    it('W5f Ctrl+C já na primeira consulta de zoppy call poll: sai 130 e diz como retomar', async () => {
+        await start({ hangingTools: ['poll'] });
+
+        const run: CliRun = await runCliInterrupted(
+            ['call', 'poll', '--arg', 'job=campaign', '--arg', 'requestId=req-1'],
+            env,
+            () => api.hangingCalls() > 0
+        );
+
+        expect(run.code).toBe(130);
+        expect(lastJsonLine(run.stderr).error).toMatchObject({
+            message: expect.stringContaining('zoppy call poll --arg job=campaign --arg requestId=req-1'),
+            details: { poll: { tool: 'poll', arguments: { job: 'campaign', requestId: 'req-1' } } }
+        });
     });
 
     it('W6 (C7) imports upload: abre o ticket, manda o multipart e devolve o mapeamento com o ID do rascunho', async () => {

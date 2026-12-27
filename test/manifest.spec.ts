@@ -207,6 +207,42 @@ describe('ManifestService', () => {
         expect(fetches).toBe(2);
     });
 
+    it.each([
+        ['o servidor deixou de confirmar', true, false],
+        ['o servidor passou a confirmar', false, true]
+    ])('M16 catálogo guardado de quando %s: vale a resposta atual, sem mostrar o confirmationId', async (_name, before, now) => {
+        const listed = (confirms: boolean): ToolManifestItem => ({
+            ...tool,
+            effect: 'irreversible',
+            inputSchema: { type: 'object', properties: confirms ? { confirmationId: { type: 'string' } } : {} }
+        });
+        const answers: ToolManifestItem[] = [listed(before), listed(now)];
+        const mcp = { listTools: async () => [answers.shift()] } as unknown as McpClient;
+        const sessions = { current: async () => session } as unknown as SessionManager;
+        const catalog = new ManifestService(new ManifestCache(dir), mcp, sessions);
+        await catalog.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await catalog.tools();
+
+        expect(await catalog.confirmsRemotely(tool.name)).toBe(now);
+        expect((await catalog.cachedTools())?.[0]?.inputSchema.properties).toEqual({});
+    });
+
+    it('M17 tool que saiu do catálogo não conta como confirmada pelo servidor', async () => {
+        const removed: ToolManifestItem = {
+            ...tool,
+            name: 'delete_segment',
+            effect: 'irreversible',
+            inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } } }
+        };
+        const answers: ToolManifestItem[][] = [[removed], [tool]];
+        const mcp = { listTools: async () => answers.shift() } as unknown as McpClient;
+        const catalog = new ManifestService(new ManifestCache(dir), mcp, { current: async () => session } as unknown as SessionManager);
+        await catalog.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await catalog.tools();
+
+        expect(await catalog.confirmsRemotely('delete_segment')).toBe(false);
+    });
+
     it('M4 cachedTools não busca na rede', async () => {
         expect(await service.cachedTools()).toBeUndefined();
         expect(fetches).toBe(0);

@@ -3,7 +3,7 @@ import { CliError } from '../output/exit-codes.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
-import { followPoll, GET_TASK, stoppedWithResult, taskFailure, watchTask } from './follow.js';
+import { followPoll, GET_TASK, operationFailure, POLL, pollNow, stoppedWithResult, taskFailure, watchTask } from './follow.js';
 import { invokeTool } from './invoke.js';
 import { pendingWrite } from './pending.js';
 
@@ -73,11 +73,21 @@ export async function runToolCommand(
         if (failure) throw failure;
         return;
     }
+    const { result, stopped } = tool.name === POLL ? await pollNow(ctx, args) : await callAndFollow(ctx, tool, args, yes);
+    printResult(ctx, result);
+    const failure: CliError | undefined = stopped ? stoppedWithResult() : operationFailure(result);
+    if (failure) throw failure;
+}
+
+async function callAndFollow(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    args: Record<string, unknown>,
+    yes: boolean
+): Promise<{ result: ToolCallResult; stopped: boolean }> {
     const first: ToolCallResult = await invokeTool(ctx, tool, args, yes);
     stopIfPending(ctx, tool, first);
-    const { result, stopped } = await followPoll(ctx, first);
-    printResult(ctx, result);
-    if (stopped) throw stoppedWithResult();
+    return followPoll(ctx, first);
 }
 
 export function stopIfPending(ctx: CommandContext, tool: ToolManifestItem, result: ToolCallResult): void {

@@ -100,6 +100,9 @@ describe('redação do --verbose', () => {
         ['token em JSON escapado', '{\\"refresh_token\\":\\"abc\\"', '{\\"refresh_token\\":\\"[redacted]'],
         ['token em formulário', 'refresh_token=abc&grant_type=refresh_token', 'refresh_token=[redacted]&grant_type=refresh_token'],
         ['ticketMedio em JSON', '{"ticketMedio":120}', '{"ticketMedio":120}'],
+        ['ticket curto com prefixo', 'use Ticket tkt_abc agora', 'use Ticket [redacted] agora'],
+        ['ticket curto sem prefixo', 'use ticket abc123 agora', 'use ticket [redacted] agora'],
+        ['valor de ticket não é credencial', 'ticket 120 e ticket 2026', 'ticket 120 e ticket 2026'],
         ['ticket médio não é credencial', 'Ticket médio de R$ 120 e ticket alto', 'Ticket médio de R$ 120 e ticket alto']
     ])('R6 aviso e progresso mascaram só credencial: %s', (_case: string, message: string, shown: string) => {
         const written: string[] = [];

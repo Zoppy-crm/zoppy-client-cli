@@ -5,7 +5,7 @@ const REDACTED = '[redacted]';
  * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
  */
 const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
-const ERROR_SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmationid/i;
+const ERROR_SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmation_?id/i;
 const QUOTED_AUTHORIZATION =
     /(?<prefix>\bauthorization\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?<scheme>(?:bearer|basic|ticket)\s+)?(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
 const AUTHORIZATION_LINE = /(?<prefix>\bauthorization\\*["']?[ \t]*[:=][ \t]*)(?<scheme>(?:bearer|basic|ticket)[ \t]+)?[^\s"'\\][^\r\n]*/gi;
@@ -14,7 +14,7 @@ const QUOTED_SECRET =
 const PLAIN_SECRET =
     /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*)[^\s"'\\,}&]+/gi;
 const BEARER_CREDENTIAL = /\b(bearer)\s+[^\s"']+/gi;
-const UPLOAD_TICKET = /\b(ticket)\s+[\w-]{20,}/gi;
+const UPLOAD_TICKET = /\b(ticket)\s+(?:(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]+|tkt_[\w-]+|[\w-]{20,})/gi;
 
 /** `Authorization: Bearer x` / `Ticket x` keep the scheme so the log still says which credential went out. */
 export function redactHeaders(headers: Record<string, string>): Record<string, string> {

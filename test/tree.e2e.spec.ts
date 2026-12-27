@@ -22,6 +22,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
 
     afterEach(async () => {
         await api?.close();
+        await chmod(join(dir, 'cache'), 0o700).catch(() => undefined);
         await rm(dir, { recursive: true, force: true });
     });
 
@@ -186,12 +187,12 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
     it('T12 troca de empresa com o cache somente leitura: avisa e a ação seguinte vale para a empresa nova', async () => {
         await start({ persona: 'GLOBAL' });
         await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000001', '--yes'], env);
-        await runCli(['segments', 'create', '--arg', 'name=Antes'], env);
+        const before = await runCli(['segments', 'create', '--arg', 'name=Antes'], env);
+        expect(JSON.parse(before.stdout).activeCompany.name).toBe('Loja Exemplo');
         await chmod(join(dir, 'cache'), 0o500);
 
         const used = await runCli(['company', 'use', 'c0ffee00-0000-4000-8000-000000000002', '--yes'], env);
         const created = await runCli(['segments', 'create', '--arg', 'name=VIP'], env);
-        await chmod(join(dir, 'cache'), 0o700);
 
         expect([used.code, created.code]).toEqual([0, 0]);
         expect(used.stderr).toContain('confira com "zoppy whoami"');

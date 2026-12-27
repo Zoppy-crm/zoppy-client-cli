@@ -66,11 +66,22 @@ describe('redação do --verbose', () => {
         expect(redactValue({ details: { confirmationId: 'conf-2', summary: 'Editar' } })).toEqual({
             details: { confirmationId: '[redacted]', summary: 'Editar' }
         });
+        expect(redactValue({ details: { confirmation_id: 'conf-3' } })).toEqual({ details: { confirmation_id: '[redacted]' } });
     });
 
     it('R5 detalhe de erro perde as credenciais e mantém o código do erro', () => {
-        expect(redactErrorDetails([{ code: 'forbidden', access_token: 'a', note: 'Bearer xyz', confirmationId: 'conf-1' }])).toEqual([
-            { code: 'forbidden', access_token: '[redacted]', note: 'Bearer [redacted]', confirmationId: '[redacted]' }
+        expect(
+            redactErrorDetails([
+                { code: 'forbidden', access_token: 'a', note: 'Bearer xyz', confirmationId: 'conf-1', confirmation_id: 'conf-2' }
+            ])
+        ).toEqual([
+            {
+                code: 'forbidden',
+                access_token: '[redacted]',
+                note: 'Bearer [redacted]',
+                confirmationId: '[redacted]',
+                confirmation_id: '[redacted]'
+            }
         ]);
     });
 
@@ -102,6 +113,11 @@ describe('redação do --verbose', () => {
         ['ticketMedio em JSON', '{"ticketMedio":120}', '{"ticketMedio":120}'],
         ['ticket curto com prefixo', 'use Ticket tkt_abc agora', 'use Ticket [redacted] agora'],
         ['ticket curto sem prefixo', 'use ticket abc123 agora', 'use ticket [redacted] agora'],
+        ['token com esquema no valor', 'token: Bearer exemplo-secreto', 'token: [redacted]'],
+        ['token com esquema desconhecido', 'token: Custom abc123 expirou\nTente de novo', 'token: [redacted]\nTente de novo'],
+        ['bearer entre aspas', 'recusado: bearer "exemplo-secreto"', 'recusado: bearer [redacted]"'],
+        ['code na URL do OAuth', 'falhou em http://x/cb?code=exemplo-secreto&state=1', 'falhou em http://x/cb?code=[redacted]&state=1'],
+        ['múltiplo de ticket não é credencial', 'ticket 2x maior', 'ticket 2x maior'],
         ['valor de ticket não é credencial', 'ticket 120 e ticket 2026', 'ticket 120 e ticket 2026'],
         ['ticket médio não é credencial', 'Ticket médio de R$ 120 e ticket alto', 'Ticket médio de R$ 120 e ticket alto']
     ])('R6 aviso e progresso mascaram só credencial: %s', (_case: string, message: string, shown: string) => {

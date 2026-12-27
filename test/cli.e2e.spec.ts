@@ -383,6 +383,32 @@ describe('zoppy com servidor que recusa a revogação', () => {
     });
 });
 
+describe('zoppy com servidor que devolve a credencial no meio de uma frase', () => {
+    let api: FakeZoppyApi;
+    let dir: string;
+    let env: NodeJS.ProcessEnv;
+
+    beforeEach(async () => {
+        api = await startFakeZoppyApi({ revocationFailure: 'não conheço {token} nesta loja' });
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-eco-'));
+        env = cliEnv(dir, api);
+    });
+
+    afterEach(async () => {
+        await api.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it('E46 a credencial enviada some do aviso mesmo sem rótulo ao redor', async () => {
+        await loginThroughBrowser(env);
+
+        const run = await runCli(['logout'], env);
+
+        expect(run.code).toBe(0);
+        expect(run.stderr).toContain('não conheço [redacted] nesta loja');
+    });
+});
+
 describe('zoppy com servidor OAuth que omite scope na resposta do token', () => {
     let api: FakeZoppyApi;
     let dir: string;

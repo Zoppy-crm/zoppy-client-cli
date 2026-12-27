@@ -43,7 +43,7 @@ describe('ManifestService', () => {
     });
 
     afterEach(async () => {
-        await chmod(dir, 0o700);
+        await chmod(dir, 0o700).catch(() => undefined);
         await rm(dir, { recursive: true, force: true });
     });
 

@@ -4,17 +4,53 @@ const REDACTED = '[redacted]';
  * Keys whose values are credentials anywhere they show up: OAuth forms and responses, upload tickets, PKCE, and the
  * server's confirmationId (whoever holds it can complete a live action already summarized to the user).
  */
-const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmationid/i;
+const SECRET_KEY = /token|secret|password|ticket|verifier|^code$|authorization|curl|confirmation_?id/i;
 const ERROR_SECRET_KEY = /token|secret|password|^(?:upload_?)?ticket$|verifier|authorization|curl|confirmation_?id/i;
+const OAUTH_FORM_CREDENTIAL_FIELD = /(?:token|secret|verifier)$|^code$/i;
+const CREDENTIAL_FIELD = /(?:token|secret|password|ticket|verifier|confirmation_?id)$/i;
+const MIN_CREDENTIAL_LENGTH = 8;
+const seenCredentials: Set<string> = new Set();
 const QUOTED_AUTHORIZATION =
     /(?<prefix>\bauthorization\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?<scheme>(?:bearer|basic|ticket)\s+)?(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
 const AUTHORIZATION_LINE = /(?<prefix>\bauthorization\\*["']?[ \t]*[:=][ \t]*)(?<scheme>(?:bearer|basic|ticket)[ \t]+)?[^\s"'\\][^\r\n]*/gi;
 const QUOTED_SECRET =
     /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*\\*(?<quote>["']))(?:\\.|(?!\k<quote>)[^\\\r\n])+/gi;
 const PLAIN_SECRET =
-    /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*)[^\s"'\\,}&]+/gi;
-const BEARER_CREDENTIAL = /\b(bearer)\s+[^\s"']+/gi;
-const UPLOAD_TICKET = /\b(ticket)\s+(?:(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]+|tkt_[\w-]+|[\w-]{20,})/gi;
+    /(?<prefix>(?:token|secret|password|verifier|confirmation_?id|(?<![\w-])(?:upload_?)?ticket)\\*["']?\s*[:=]\s*)[^\s"'\\,}&][^"'\\,}&\r\n]*/gi;
+const BEARER_CREDENTIAL = /\b(bearer)\s*[:=]?\s*["']?[^\s"']+/gi;
+const OAUTH_CODE_PARAMETER = /(?<prefix>[?&]code=)[^&\s"']+/gi;
+const UPLOAD_TICKET = /\b(ticket)\s+(?:(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{6,}|tkt_[\w-]+|[\w-]{20,})/gi;
+
+export function rememberSentCredentials(headers: Record<string, string>, sent: { form?: unknown; json?: unknown }): void {
+    const authorization: string | undefined = Object.entries(headers).find(
+        ([name]: [string, string]) => name.toLowerCase() === 'authorization'
+    )?.[1];
+    if (authorization) rememberCredential(authorization.slice(authorization.indexOf(' ') + 1));
+    rememberFields(sent.form, OAUTH_FORM_CREDENTIAL_FIELD);
+    rememberFields(sent.json, CREDENTIAL_FIELD);
+}
+
+export function rememberReceivedCredentials(body: unknown): void {
+    rememberFields(body, CREDENTIAL_FIELD);
+}
+
+function rememberFields(value: unknown, field: RegExp): void {
+    if (typeof value !== 'object' || value === null) return;
+    for (const [key, item] of Object.entries(value)) {
+        if (typeof item === 'string' && field.test(key)) rememberCredential(item);
+        else rememberFields(item, field);
+    }
+}
+
+function rememberCredential(credential: string): void {
+    if (credential.length >= MIN_CREDENTIAL_LENGTH) seenCredentials.add(credential);
+}
+
+function maskSeenCredentials(text: string): string {
+    return [...seenCredentials]
+        .sort((left: string, right: string) => right.length - left.length)
+        .reduce((masked: string, credential: string) => masked.replaceAll(credential, REDACTED), text);
+}
 
 /** `Authorization: Bearer x` / `Ticket x` keep the scheme so the log still says which credential went out. */
 export function redactHeaders(headers: Record<string, string>): Record<string, string> {
@@ -45,12 +81,13 @@ export function redactErrorDetails(details: unknown): unknown {
 }
 
 export function redactText(text: string): string {
-    return text
+    return maskSeenCredentials(text)
         .replace(QUOTED_AUTHORIZATION, `$<prefix>$<scheme>${REDACTED}`)
         .replace(AUTHORIZATION_LINE, `$<prefix>$<scheme>${REDACTED}`)
         .replace(QUOTED_SECRET, `$<prefix>${REDACTED}`)
         .replace(PLAIN_SECRET, `$<prefix>${REDACTED}`)
         .replace(BEARER_CREDENTIAL, `$1 ${REDACTED}`)
+        .replace(OAUTH_CODE_PARAMETER, `$<prefix>${REDACTED}`)
         .replace(UPLOAD_TICKET, `$1 ${REDACTED}`);
 }
 

@@ -319,7 +319,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
         }
         if (url.pathname === '/api/oauth/revoke' && req.method === 'POST') {
             const form = Object.fromEntries(new URLSearchParams(body));
-            if (options.revocationFailure) return send(400, { message: options.revocationFailure });
+            if (options.revocationFailure) return send(400, { message: options.revocationFailure.replace('{token}', form.token ?? '') });
             revoked.push(form.token ?? '');
             const grant = grants.find((g: Grant) => g.refreshTokens.has(form.token ?? ''));
             if (grant) grant.revoked = true;

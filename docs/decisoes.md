@@ -28,6 +28,8 @@ O que não dá para deduzir lendo o código: por que ele é assim e o que quebra
 
 - **Os comandos vêm do servidor.** O catálogo em cache cai quando muda o ambiente, o login, a versão da CLI ou a empresa ativa. Nome desconhecido refaz a leitura uma vez, então uma tool nova funciona sem versão nova da CLI.
 - **A empresa ativa fica fora do catálogo**, para uma nova leitura não a perder.
+- **O cache é gravado sem trava, e vale a última escrita.** Tudo nele pode ser lido de novo do servidor.
+- **Uma tool pode levar até 120 s.** Métricas e rascunhos de IA demoram, e a chamada roda fora da trava da sessão, então não a torna velha.
 - **Propriedade com nome de flag já usada, ou chamada `no` ou iniciada por `no-` depois de convertida, só entra por `--arg` ou `--input`.** O commander lê `--no-x` como a negação de `--x`. `nome` continua virando flag.
 
 ## Arquivos de outros programas
@@ -37,14 +39,21 @@ O que não dá para deduzir lendo o código: por que ele é assim e o que quebra
 - **O arquivo novo mantém o modo do antigo** (0600 quando não havia), porque essas configurações guardam tokens de outros servidores. Link simbólico continua link.
 - **O Claude Desktop entra por `mcp-remote`.** Ele só lê servidores locais (stdio) nesse arquivo; a ponte liga ao MCP remoto e faz o OAuth.
 - **A chave de um roteiro vem do servidor**, então só `[a-z0-9-]` chega ao disco: ela não sai da pasta de destino.
+- **O nome segue o padrão Agent Skills:** minúsculas, números e hífens, até 64 caracteres, igual ao da pasta. Duas chaves que dariam o mesmo nome ganham um sufixo tirado da própria chave, igual a cada execução, para uma não sobrescrever a outra.
 
 ## Acompanhamento e envio de planilha
 
 - **Ctrl+C não cancela o trabalho no servidor.** A CLI para de perguntar e sai com 130. Ao esperar um resultado, mostra o comando para buscá-lo; ao acompanhar uma tarefa, os comandos para pausar ou cancelar.
 - **O limite de 30 consultas ao esperar um resultado dá cerca de dez minutos**, porque cada consulta já espera até 20 s no servidor.
-- **O ticket de envio vale uma vez.** A CLI faz as mesmas conferências do servidor antes de gastá-lo.
+- **O ticket de envio vale uma vez.** A CLI faz as mesmas conferências do servidor antes de gastá-lo. O envio tem até 300 s, para uma planilha de 25 MB em conexão lenta, o mesmo tempo que o ticket dura na API.
 
-## O que nunca aparece na saída
+## Credenciais na saída
 
-- **Endereços são mascarados como os corpos.** O retorno do login traz `code` e `state` na URL, e um token também poderia vir ali. Quem lê o terminal ou o log do `--verbose` não pode aproveitá-los.
-- **O ticket de envio não vai para o stdout nem para o `--verbose`.** Até ser usado, quem o tem consegue enviar uma planilha no lugar da pessoa.
+- **Credencial em endereço é mascarada como nos corpos.** O retorno do login traz o `code` na URL, e um token também poderia vir ali. O `state` continua visível.
+- **`zoppy imports upload` não mostra o ticket de envio**, nem no stdout nem no `--verbose`. Até ser usado, quem o tem consegue enviar uma planilha no lugar da pessoa. A garantia é desse comando: `zoppy call request_upload_url` devolve o ticket, porque pedi-lo é o objetivo da chamada.
+
+## Testes
+
+- **Os testes nunca tocam no chaveiro real de quem desenvolve.** A CLI de teste roda com `ZOPPY_NO_KEYCHAIN=1`, e o caminho do chaveiro tem specs próprios com um chaveiro falso.
+- **A exceção é `scripts/keychain-smoke.mjs`, só no CI.** Ele usa o chaveiro do sistema com uma pasta temporária, então o item é só daquela execução, e o apaga no fim.
+- **O servidor falso segue o contrato do zoppy-api** (`src/application/oauth/client-integration.md` e `src/access/http/mcp/http-access.md`). Se o contrato mudar lá, ele muda junto.

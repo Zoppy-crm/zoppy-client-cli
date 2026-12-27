@@ -127,7 +127,7 @@ describe('invokeTool', () => {
         expect(state.observed).toEqual([]);
     });
 
-    it('I6 troca de empresa recusada devolve a empresa guardada e repassa a recusa', async () => {
+    it('I6 troca de empresa recusada repassa a recusa e deixa a empresa guardada esquecida', async () => {
         const { ctx, state } = fakeContext([new CliError('Empresa não encontrada.', 5)]);
 
         const error = (await invokeTool(ctx, tool('assume_company', 'live'), { companyId: 'c-9' }, true).catch(
@@ -135,21 +135,27 @@ describe('invokeTool', () => {
         )) as CliError;
 
         expect(error.exitCode).toBe(5);
-        expect(state.observed).toEqual([{ id: 'c-1', name: 'Loja Exemplo' }]);
+        expect(state.forgottenBeforeCall).toEqual([1]);
+        expect(state.observed).toEqual([]);
     });
 
-    it('I7 pergunta do servidor na troca de empresa: devolve a empresa se a pessoa recusar e a esquece de novo antes de confirmar', async () => {
+    it('I7 pergunta do servidor na troca de empresa: o não cancela com 4 sem repetir; o sim grava a empresa assumida', async () => {
         const assumed: ToolCallResult = { data: { id: 'c-2' }, activeCompany: { id: 'c-2', name: 'Outra Loja' } };
         const refused = fakeContext([challenge('conf-1')]);
         const accepted = fakeContext([challenge('conf-1'), assumed]);
+        const no = terminal('n');
 
-        await invokeTool(refused.ctx, tool('assume_company', 'draft'), { companyId: 'c-2' }, false, terminal('n')).catch(() => undefined);
-        await invokeTool(accepted.ctx, tool('assume_company', 'draft'), { companyId: 'c-2' }, true);
+        const error = await invokeTool(refused.ctx, tool('assume_company', 'draft'), { companyId: 'c-2' }, false, no).catch(
+            (e: unknown) => e
+        );
+        await invokeTool(accepted.ctx, tool('assume_company', 'draft'), { companyId: 'c-2' }, false, terminal('s'));
 
+        expect((error as CliError).exitCode).toBe(4);
+        expect(no.questions).toHaveLength(1);
         expect(refused.state.calls).toEqual([undefined]);
-        expect(refused.state.observed).toEqual([{ id: 'c-1', name: 'Loja Exemplo' }]);
-        expect(accepted.state.forgottenBeforeCall).toEqual([1, 2]);
-        expect(accepted.state.observed.at(-1)).toEqual({ id: 'c-2', name: 'Outra Loja' });
+        expect(refused.state.observed).toEqual([]);
+        expect(accepted.state.calls).toEqual([undefined, 'conf-1']);
+        expect(accepted.state.observed).toEqual([{ id: 'c-2', name: 'Outra Loja' }]);
     });
 
     it('I8 alteração comum não esquece a empresa guardada', async () => {

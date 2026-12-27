@@ -92,7 +92,7 @@ export class ManifestService {
         const seen: StoredCompany | undefined = await this.storedCompany(session);
         const id: string | null = company?.id ?? null;
         const name: string | null = company?.name ?? null;
-        if (seen && seen.id !== id) await this.cache.remove(session.env);
+        if (seen?.id !== id) await this.cache.remove(session.env);
         if (seen?.id === id && seen.name === name) return;
         await this.cache.writeCompany(session.env, { clientId: session.clientId, id, name });
     }

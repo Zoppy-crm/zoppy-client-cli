@@ -68,16 +68,18 @@ describe('ManifestService', () => {
         expect(fetches).toBe(4);
     });
 
-    it('M3 a empresa ativa vista nas respostas fica gravada; outra empresa derruba o cache', async () => {
+    it('M3 a empresa ativa vista nas respostas fica gravada; a primeira vista e cada troca derrubam o catálogo, a repetida não', async () => {
         await service.tools();
         await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await service.tools();
         await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await service.tools();
+        expect(fetches).toBe(2);
         expect(await service.activeCompany()).toEqual({ id: 'c-1', name: 'Loja Um' });
         await service.observeCompany({ id: 'c-2', name: 'Loja Dois' });
         await service.tools();
 
-        expect(fetches).toBe(2);
+        expect(fetches).toBe(3);
     });
 
     it('M5 a empresa ativa sobrevive ao refetch do catálogo (company use, TTL) e não passa para outro login', async () => {
@@ -92,6 +94,16 @@ describe('ManifestService', () => {
         expect(await service.activeCompany()).toEqual({ id: 'c-2', name: 'Loja Dois' });
         session = { ...session, clientId: 'dcr_2' };
         expect(await service.activeCompany()).toBeUndefined();
+    });
+
+    it('M8 catálogo lido por outro comando enquanto a empresa estava esquecida é relido quando a empresa nova aparece', async () => {
+        await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await service.forgetCurrent();
+        await service.tools();
+        await service.observeCompany({ id: 'c-2', name: 'Loja Dois' });
+        await service.tools();
+
+        expect(fetches).toBe(2);
     });
 
     it('M4 cachedTools não busca na rede', async () => {
@@ -115,8 +127,8 @@ describe('ManifestService', () => {
         ['invalidate', (): Promise<void> => service.invalidate()],
         ['forget', (): Promise<void> => service.forget('prod')]
     ])('M7 %s não derruba o comando quando a manutenção do cache falha', async (_name: string, maintain: () => Promise<void>) => {
-        await service.tools();
         await service.observeCompany({ id: 'c-1', name: 'Loja Um' });
+        await service.tools();
         await chmod(dir, 0o500);
 
         await maintain();

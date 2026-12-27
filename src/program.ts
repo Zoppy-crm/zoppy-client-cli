@@ -1,7 +1,7 @@
 import { Argument, Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 import { agentSetupCommand, AgentName, AGENTS, AgentSetupOptions } from './commands/agent-setup.js';
 import { loginCommand, logoutCommand, whoamiCommand } from './commands/auth.js';
-import { buildContext, CommandContext, GlobalOptions } from './commands/context.js';
+import { buildContext, CommandContext, GlobalOptions, withOptions } from './commands/context.js';
 import { companyListCommand, companyUseCommand } from './commands/company.js';
 import { GET_TASK, watchOptions } from './commands/follow.js';
 import { importsUploadCommand } from './commands/imports.js';
@@ -66,7 +66,7 @@ async function loadToolCommands(program: Command, typed: TypedCommand): Promise<
         args: Record<string, unknown>,
         yes: boolean,
         extra: Record<string, unknown>
-    ): Promise<void> => runToolCommand(buildContext(program.opts<GlobalOptions>()), tool, args, yes, extra);
+    ): Promise<void> => runToolCommand(withOptions(ctx, program.opts<GlobalOptions>()), tool, args, yes, extra);
     if (words.length === 0) {
         attachToolCommands(program, (await ctx.manifest.cachedTools()) ?? [], runTool, TOOL_EXTRAS);
         return;

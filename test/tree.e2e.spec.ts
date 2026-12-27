@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, STILL_WRITING } from './support/fake-zoppy-api.js';
 import { cliEnv, loginThroughBrowser, runCli, runCliInterrupted } from './support/run-cli.js';
 
@@ -124,13 +124,15 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         ]);
     });
 
-    it('T7 cache: o segundo comando não relê o manifesto; --refresh e tool que sumiu do servidor (404) forçam releitura', async () => {
+    it('T7 cache: relido uma vez depois da primeira empresa vista, e depois reaproveitado; --refresh e tool que sumiu do servidor (404) forçam releitura', async () => {
         await start();
 
         await runCli(['segments', 'create'], env);
         const afterFirst = api.manifestReads();
         await runCli(['resources', 'list', '--resource', 'x'], env);
         const afterSecond = api.manifestReads();
+        await runCli(['resources', 'list', '--resource', 'x'], env);
+        const afterThird = api.manifestReads();
         await runCli(['tools', 'list', '--refresh'], env);
         const afterRefresh = api.manifestReads();
         api.removeTool('create_segment');
@@ -138,10 +140,11 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         await runCli(['tools', 'list'], env);
 
         expect(afterFirst).toBe(1);
-        expect(afterSecond).toBe(1);
-        expect(afterRefresh).toBe(2);
+        expect(afterSecond).toBe(2);
+        expect(afterThird).toBe(2);
+        expect(afterRefresh).toBe(3);
         expect(gone.code).toBe(5);
-        expect(api.manifestReads()).toBe(3);
+        expect(api.manifestReads()).toBe(4);
         const cacheFile = join(dir, 'cache', 'manifest.json');
         expect((await stat(cacheFile)).mode & 0o777).toBe(0o600);
         expect(await readFile(cacheFile, 'utf8')).not.toContain('zoauth_');
@@ -207,6 +210,21 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(run.code).toBe(code ?? -1);
         expect(after.companies ?? {}).toEqual({});
         expect(after.entries).toEqual({});
+    });
+
+    it('T15 novo login em outro terminal enquanto o atalho espera o stdin: para com 6 e nada é enviado', async () => {
+        await start();
+        const relogin = async (): Promise<string> => {
+            await vi.waitFor(() => expect(api.manifestReads()).toBe(1), { timeout: 10_000 });
+            await loginThroughBrowser(env);
+            return '{"name":"VIP"}';
+        };
+
+        const run = await runCli(['segments', 'create', '--input', '-'], env, relogin());
+
+        expect(run.code).toBe(6);
+        expect(JSON.parse(run.stderr).error.message).toContain('O login mudou em outro terminal');
+        expect(api.calls).toEqual([]);
     });
 
     it('T12 troca de empresa com o cache somente leitura: avisa e a ação seguinte vale para a empresa nova', async () => {

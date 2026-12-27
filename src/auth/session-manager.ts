@@ -7,6 +7,7 @@ const EXPIRY_SKEW_MS = 30_000;
 
 export class SessionManager {
     private env: string | undefined;
+    private clientId: string | undefined;
 
     public constructor(
         private readonly store: SessionStore,
@@ -58,7 +59,14 @@ export class SessionManager {
                 this.requestedEnv && (ENVIRONMENTS as readonly string[]).includes(this.requestedEnv) ? ` --env ${this.requestedEnv}` : '';
             throw new CliError(`Você não está autenticado${env ? ` em ${env}` : ''}. Rode "zoppy login${hint}".`, ExitCode.Unauthenticated);
         }
+        if (this.clientId !== undefined && this.clientId !== session.clientId) {
+            throw new CliError(
+                'O login mudou em outro terminal e este comando parou. Confira o estado atual antes de repetir.',
+                ExitCode.Conflict
+            );
+        }
         this.env = env;
+        this.clientId = session.clientId;
         return session;
     }
 }

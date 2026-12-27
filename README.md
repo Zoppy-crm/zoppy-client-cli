@@ -140,7 +140,7 @@ No terminal, a pergunta mostra a empresa ativa (a última vista pela CLI). Algum
 | 3      | não autenticado ou sessão expirada (401)                                    |
 | 4      | sem permissão (403) ou confirmação `--yes` ausente                          |
 | 5      | não encontrado (404)                                                        |
-| 6      | conflito (409)                                                              |
+| 6      | conflito (409) ou login refeito em outro terminal durante o comando         |
 | 7      | erro transitório ou de rede (429/5xx)                                       |
 | 8      | alteração ainda em andamento no servidor: confira o estado antes de repetir |
 | 130    | Ctrl+C no `--watch`, no `poll` ou na análise da planilha                    |

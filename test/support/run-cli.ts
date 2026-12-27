@@ -22,7 +22,7 @@ export function cliEnv(configDir: string, api: { url: string; resource: string }
     };
 }
 
-export function runCli(args: string[], env: NodeJS.ProcessEnv, stdin?: string): Promise<CliRun> {
+export function runCli(args: string[], env: NodeJS.ProcessEnv, stdin?: string | Promise<string>): Promise<CliRun> {
     const child: ChildProcess = spawn(process.execPath, [CLI_PATH, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     return collect(child, stdin);
 }
@@ -65,12 +65,12 @@ export async function loginThroughBrowser(env: NodeJS.ProcessEnv, extraArgs: str
     return { ...(await done), authorizeUrl };
 }
 
-function collect(child: ChildProcess, stdin?: string): Promise<CliRun> {
+function collect(child: ChildProcess, stdin?: string | Promise<string>): Promise<CliRun> {
     let stdout = '';
     let stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
     child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
-    child.stdin?.end(stdin ?? '');
+    void Promise.resolve(stdin ?? '').then((text: string) => child.stdin?.end(text));
     return new Promise<CliRun>((resolve: (run: CliRun) => void) =>
         child.on('close', (code: number | null) => resolve({ code: code ?? -1, stdout, stderr }))
     );

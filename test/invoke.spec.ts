@@ -462,6 +462,57 @@ describe('invokeTool', () => {
         });
     });
 
+    it('I26 assume_company com API antiga e empresa trocada durante a pergunta local faz segunda pergunta mostrando a empresa nova e o não impede o POST confirmado', async () => {
+        const assume = tool('assume_company', 'live');
+        const assumed: ToolCallResult = { data: { id: 'c-3' }, activeCompany: { id: 'c-3', name: 'Loja C' } };
+        await withRealManifest([assume], [challenge('conf-1'), assumed], async ({ ctx, manifest, calls }) => {
+            const questions: string[] = [];
+            const io: ConfirmIo = {
+                interactive: true,
+                ask: async (question: string): Promise<string> => {
+                    questions.push(question);
+                    if (questions.length === 1) {
+                        await manifest.observeCompany({ id: 'c-2', name: 'Loja B' });
+                        return 's';
+                    }
+                    return 'n';
+                }
+            };
+
+            const error = (await invokeTool(ctx, assume, { companyId: 'c-3' }, false, io).catch((e: unknown) => e)) as CliError;
+
+            expect(error.exitCode).toBe(4);
+            expect(questions).toHaveLength(2);
+            expect(questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+            expect(questions[1]).toContain('Empresa ativa: Loja B (c-2)');
+            expect(calls).toEqual([undefined]);
+            expect(await manifest.activeCompany()).toBeUndefined();
+        });
+    });
+
+    it.each<[string, ToolManifestItem['effect']]>([
+        ['accept_opportunity', 'irreversible'],
+        ['assume_company', 'live']
+    ])(
+        'I27 empresa desconhecida nas duas leituras (%s) não reaproveita o sim local e pergunta de novo no desafio',
+        async (name, effect) => {
+            const target = tool(name, effect);
+            await withRealManifest([target], [challenge('conf-1'), ok], async ({ ctx, manifest, calls }) => {
+                await manifest.forgetCurrent();
+                const io = terminal('s', 'n');
+
+                const error = (await invokeTool(ctx, target, {}, false, io).catch((e: unknown) => e)) as CliError;
+
+                expect(error.exitCode).toBe(4);
+                expect(io.questions).toHaveLength(2);
+                expect(io.questions[0]).not.toContain('Empresa ativa:');
+                expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+                expect(calls).toEqual([undefined]);
+            });
+        }
+    );
+
     it('I25 sem quiet, confirmação reaproveitada escreve Confirmado no stderr e não expõe confirmationId em stdout nem stderr', async () => {
         const { ctx, state } = fakeContext([challenge('conf-segredo-99'), ok], false);
         ctx.output = { json: true, quiet: false };

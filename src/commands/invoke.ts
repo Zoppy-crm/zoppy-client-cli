@@ -30,6 +30,8 @@ export async function invokeTool(
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
     const local: LocalConsent = await confirmLocally(ctx, tool, yes, io);
+    const beforeForget: ActiveCompany | null | undefined =
+        local.confirmed && tool.name === ASSUME_COMPANY ? await ctx.manifest.activeCompany() : undefined;
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -37,9 +39,10 @@ export async function invokeTool(
         if (!(error instanceof ConfirmationRequiredError)) throw error;
         required = error;
     }
-    const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
+    const afterCall: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
+    const company: ActiveCompany | null | undefined = afterCall !== undefined ? afterCall : beforeForget;
     if (yes) printProgress(`Confirmado com --yes: ${required.challenge.summary ?? tool.name}`, ctx.output);
-    else if (coversCompany(tool, local, company)) printProgress(`Confirmado: ${required.challenge.summary ?? tool.name}`, ctx.output);
+    else if (coversCompany(local, company)) printProgress(`Confirmado: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else await confirmChallenge(tool, required.challenge, io, company);
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, required.challenge.confirmationId, signal));
@@ -60,14 +63,9 @@ async function confirmLocally(ctx: CommandContext, tool: ToolManifestItem, yes: 
     return { confirmed: await confirmEffect(tool, yes, io, company), company };
 }
 
-function coversCompany(tool: ToolManifestItem, local: LocalConsent, current: ActiveCompany | null | undefined): boolean {
-    if (!local.confirmed) return false;
-    if (tool.name === ASSUME_COMPANY && current === undefined) return true;
-    return companyId(local.company) === companyId(current);
-}
-
-function companyId(company: ActiveCompany | null | undefined): string | null | undefined {
-    return company === undefined || company === null ? company : company.id;
+function coversCompany(local: LocalConsent, current: ActiveCompany | null | undefined): boolean {
+    if (!local.confirmed || local.company === undefined || current === undefined) return false;
+    return (local.company?.id ?? null) === (current?.id ?? null);
 }
 
 async function serverAsks(ctx: CommandContext, tool: ToolManifestItem, yes: boolean): Promise<boolean> {

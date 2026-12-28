@@ -1,0 +1,9 @@
+const CONTROLS_JSON_KEEPS = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+export function toTerminalJson(value: unknown, indent?: number): string {
+    return JSON.stringify(value, null, indent).replace(CONTROLS_JSON_KEEPS, escapeControl);
+}
+
+function escapeControl(control: string): string {
+    return `\\u${control.charCodeAt(0).toString(16).padStart(4, '0')}`;
+}

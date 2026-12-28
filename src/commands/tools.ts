@@ -1,5 +1,6 @@
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError } from '../output/exit-codes.js';
+import { toTerminalJson } from '../output/json.js';
 import { printData, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
@@ -45,7 +46,7 @@ export async function schemaCommand(ctx: CommandContext, name: string): Promise<
         inputSchema: tool.inputSchema
     };
     printData(view, ctx.output, () =>
-        [`${tool.name} (${tool.effect}) · ${tool.cliPath}`, tool.description, '', JSON.stringify(tool.inputSchema, null, 2)].join('\n')
+        [`${tool.name} (${tool.effect}) · ${tool.cliPath}`, tool.description, '', toTerminalJson(tool.inputSchema, 2)].join('\n')
     );
 }
 

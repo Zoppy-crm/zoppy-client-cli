@@ -118,6 +118,7 @@ Se a análise falhar, o rascunho vai para o stdout e a saída é 1. Se ainda est
 ### Saída
 
 - Em terminal, saída legível. Fora de terminal (pipe, agente, CI) ou com `--json`, JSON puro no stdout; `--help` e `--version` continuam em texto.
+- No JSON, caractere que agiria no terminal (controle de 8 bits, quebra de linha e direção Unicode) sai como `\uXXXX`, também em pipe. O valor lido do JSON é o mesmo.
 - stdout só leva dados; progresso, avisos e erros vão para o stderr.
 - Quando a saída é JSON, todo erro (argumento, confirmação, HTTP ou execução) sai na última linha do stderr no mesmo formato: `{"error":{"message":"...","exitCode":2,"details":{}}}`. `details` só aparece quando há. Progresso e avisos são linhas de texto antes dela.
 - `--fields task.status,task.summary`: só esses caminhos dos dados (com ponto para descer; numa lista, vale para cada item). Sem `--fields`, a saída é o envelope `{ data, activeCompany }`.

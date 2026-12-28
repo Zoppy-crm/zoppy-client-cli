@@ -54,6 +54,12 @@ O que não dá para deduzir lendo o código: por que ele é assim e o que quebra
 - **O limite de 30 consultas ao esperar um resultado dá cerca de dez minutos**, porque cada consulta já espera até 20 s no servidor.
 - **O ticket de envio vale uma vez.** A CLI faz as mesmas conferências do servidor antes de gastá-lo. O envio tem até 300 s, para uma planilha de 25 MB em conexão lenta, o mesmo tempo que o ticket dura na API.
 
+## Texto do servidor na saída
+
+- **Todo JSON impresso passa por `toTerminalJson` (`src/output/json.ts`).** O `JSON.stringify` escapa os controles até U+001F, mas deixa passar U+007F a U+009F, as quebras U+2028 e U+2029 e os controles de direção U+202A a U+202E e U+2066 a U+2069. Um deles, vindo do servidor, pode dar um comando ao terminal ou trocar a ordem do que se lê. Eles saem como `\uXXXX`, e quem lê o JSON recebe o mesmo valor.
+- **Vale também em pipe.** A saída de um pipe costuma acabar num terminal (`less`, `tee`, um agente), e um só formato evita bytes diferentes conforme o destino.
+- **Só o JSON é escapado.** Texto legível (tabela, nome da empresa, mensagem de erro sem `--json`, pergunta de confirmação) sai como o servidor mandou.
+
 ## Credenciais na saída
 
 - **Credencial em endereço é mascarada como nos corpos.** O retorno do login traz o `code` na URL, e um token também poderia vir ali. O `state` continua visível.

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmationRequiredError, McpClient, ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
 import { SessionManager } from '../src/auth/session-manager.js';
 import { Session, SessionStore, StoreData } from '../src/auth/session-store.js';
@@ -59,12 +59,54 @@ function fakeContext(answers: Array<ToolCallResult | Error>, confirmsRemotely: b
     return { ctx, state };
 }
 
-const terminal = (answer: string): ConfirmIo & { questions: string[] } => {
+const terminal = (...answers: string[]): ConfirmIo & { questions: string[] } => {
     const questions: string[] = [];
-    return { interactive: true, questions, ask: async (question: string) => (questions.push(question), answer) };
+    return {
+        interactive: true,
+        questions,
+        ask: async (question: string) => (questions.push(question), answers.length > 1 ? (answers.shift() as string) : (answers[0] ?? ''))
+    };
 };
 
 const ok: ToolCallResult = { data: { ok: true }, activeCompany: { id: 'c-1', name: 'Loja Exemplo' } };
+
+interface RealManifestHarness {
+    ctx: CommandContext;
+    manifest: ManifestService;
+    calls: Array<string | undefined>;
+}
+
+async function withRealManifest(
+    tools: ToolManifestItem[],
+    answers: Array<ToolCallResult | Error>,
+    run: (harness: RealManifestHarness) => Promise<void>
+): Promise<void> {
+    const cacheDir: string = await mkdtemp(join(tmpdir(), 'zoppy-invoke-company-'));
+    try {
+        const session: Session = { env: 'prod', apiUrl: 'https://api', clientId: 'dcr_1', scope: 'mcp:operate' } as Session;
+        const sessions: SessionManager = new SessionManager(
+            { read: async () => ({ activeEnv: 'prod', sessions: { prod: session } }) } as unknown as SessionStore,
+            undefined
+        );
+        const calls: Array<string | undefined> = [];
+        const queue: Array<ToolCallResult | Error> = [...answers];
+        const mcp: McpClient = {
+            listTools: async (): Promise<ToolManifestItem[]> => tools,
+            callTool: async (_name: string, _args: unknown, confirmationId?: string): Promise<ToolCallResult> => {
+                calls.push(confirmationId);
+                const next: ToolCallResult | Error | undefined = queue.shift();
+                if (next instanceof Error) throw next;
+                return next as ToolCallResult;
+            }
+        } as unknown as McpClient;
+        const manifest: ManifestService = new ManifestService(new ManifestCache(cacheDir), mcp, sessions);
+        await manifest.observeCompany({ id: 'c-1', name: 'Loja A' });
+        const ctx: CommandContext = { output: { json: true, quiet: true }, mcp, manifest, sessions } as unknown as CommandContext;
+        await run({ ctx, manifest, calls });
+    } finally {
+        await rm(cacheDir, { recursive: true, force: true });
+    }
+}
 
 describe('invokeTool', () => {
     it('I1 no terminal, quando o servidor confirma a tool, só a pergunta dele aparece, com resumo, impacto e empresa', async () => {
@@ -275,27 +317,20 @@ describe('invokeTool', () => {
         expect(tty.state.calls).toEqual([]);
     });
 
-    it('I19 no terminal com API antiga (sem alwaysConfirms) que devolve desafio: pergunta uma vez só e envia os dois POSTs', async () => {
-        const { ctx, state } = fakeContext([challenge('conf-1'), ok], false);
-        const io = terminal('s');
+    it('I19 no terminal com API antiga (sem alwaysConfirms) que devolve desafio: pergunta uma vez só, envia os dois POSTs e não guarda o consentimento no mesmo contexto e terminal', async () => {
+        const { ctx, state } = fakeContext([challenge('conf-1'), ok, challenge('conf-2'), ok], false);
+        const io = terminal('s', 'n');
         const sensitive = tool('accept_opportunity', 'irreversible');
 
         const result = await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io);
+        const nextError = (await invokeTool(ctx, sensitive, { opportunityId: 'opp-2' }, false, io).catch((e: unknown) => e)) as CliError;
 
         expect(result).toEqual(ok);
-        expect(io.questions).toHaveLength(1);
-        expect(io.questions[0]).toContain('accept_opportunity');
-        expect(state.calls).toEqual([undefined, 'conf-1']);
-
-        const next = fakeContext([challenge('conf-2'), ok], false);
-        const nextIo = terminal('n');
-        const nextError = (await invokeTool(next.ctx, sensitive, { opportunityId: 'opp-2' }, false, nextIo).catch(
-            (e: unknown) => e
-        )) as CliError;
-
         expect(nextError.exitCode).toBe(4);
-        expect(nextIo.questions).toHaveLength(1);
-        expect(next.state.calls).toEqual([]);
+        expect(io.questions).toHaveLength(2);
+        expect(io.questions[0]).toContain('accept_opportunity');
+        expect(io.questions[1]).toContain('accept_opportunity');
+        expect(state.calls).toEqual([undefined, 'conf-1']);
     });
 
     it('I20 API antiga sem alwaysConfirms: não faz 1 pergunta e 0 POST; alwaysConfirms true faz 1 pergunta no desafio; fora de TTY sai com 4 e 0 POST', async () => {
@@ -360,6 +395,99 @@ describe('invokeTool', () => {
         } finally {
             await rm(cacheDir, { recursive: true, force: true });
         }
+    });
+
+    it('I22 empresa trocada durante a pergunta local faz segunda pergunta mostrando a empresa nova e o não impede o POST confirmado', async () => {
+        const sensitive = tool('accept_opportunity', 'irreversible');
+        await withRealManifest([sensitive], [challenge('conf-1'), ok], async ({ ctx, manifest, calls }) => {
+            const questions: string[] = [];
+            const io: ConfirmIo = {
+                interactive: true,
+                ask: async (question: string): Promise<string> => {
+                    questions.push(question);
+                    if (questions.length === 1) {
+                        await manifest.observeCompany({ id: 'c-2', name: 'Loja B' });
+                        return 's';
+                    }
+                    return 'n';
+                }
+            };
+
+            const error = (await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io).catch((e: unknown) => e)) as CliError;
+
+            expect(error.exitCode).toBe(4);
+            expect(questions).toHaveLength(2);
+            expect(questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+            expect(questions[1]).toContain('Empresa ativa: Loja B (c-2)');
+            expect(calls).toEqual([undefined]);
+        });
+    });
+
+    it('I23 mesma empresa (mesmo id) depois do desafio confirma com uma única pergunta', async () => {
+        const sensitive = tool('accept_opportunity', 'irreversible');
+        await withRealManifest([sensitive], [challenge('conf-1'), ok], async ({ ctx, manifest, calls }) => {
+            const questions: string[] = [];
+            const io: ConfirmIo = {
+                interactive: true,
+                ask: async (question: string): Promise<string> => {
+                    questions.push(question);
+                    await manifest.observeCompany({ id: 'c-1', name: 'Loja A Renomeada' });
+                    return 's';
+                }
+            };
+
+            const result = await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io);
+
+            expect(result).toEqual(ok);
+            expect(questions).toHaveLength(1);
+            expect(questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(calls).toEqual([undefined, 'conf-1']);
+        });
+    });
+
+    it('I24 assume_company com API antiga esquece a empresa antes da chamada mas faz uma única pergunta quando ninguém trocou de empresa', async () => {
+        const assume = tool('assume_company', 'live');
+        const assumed: ToolCallResult = { data: { id: 'c-2' }, activeCompany: { id: 'c-2', name: 'Loja B' } };
+        await withRealManifest([assume], [challenge('conf-1'), assumed], async ({ ctx, manifest, calls }) => {
+            const io = terminal('s', 'n');
+
+            const result = await invokeTool(ctx, assume, { companyId: 'c-2' }, false, io);
+
+            expect(result).toEqual(assumed);
+            expect(io.questions).toHaveLength(1);
+            expect(io.questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(calls).toEqual([undefined, 'conf-1']);
+            expect(await manifest.activeCompany()).toEqual({ id: 'c-2', name: 'Loja B' });
+        });
+    });
+
+    it('I25 sem quiet, confirmação reaproveitada escreve Confirmado no stderr e não expõe confirmationId em stdout nem stderr', async () => {
+        const { ctx, state } = fakeContext([challenge('conf-segredo-99'), ok], false);
+        ctx.output = { json: true, quiet: false };
+        const io = terminal('s');
+        let stdout = '';
+        let stderr = '';
+        const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => {
+            stdout += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            return true;
+        });
+        const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => {
+            stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+            return true;
+        });
+        try {
+            await invokeTool(ctx, tool('accept_opportunity', 'irreversible'), { opportunityId: 'opp-1' }, false, io);
+        } finally {
+            outSpy.mockRestore();
+            errSpy.mockRestore();
+        }
+
+        expect(stdout).toBe('');
+        expect(stderr).toBe('Confirmado: Editar o modelo em uso "Boas-vindas".\n');
+        expect(stdout).not.toContain('conf-segredo-99');
+        expect(stderr).not.toContain('conf-segredo-99');
+        expect(state.calls).toEqual([undefined, 'conf-segredo-99']);
     });
 });
 

@@ -16,6 +16,11 @@ const TOOL_NOT_FOUND = 'MCP_TOOL_NOT_FOUND';
 
 export const ASSUME_COMPANY = 'assume_company';
 
+interface LocalConsent {
+    confirmed: boolean;
+    company: ActiveCompany | null | undefined;
+}
+
 export async function invokeTool(
     ctx: CommandContext,
     tool: ToolManifestItem,
@@ -24,8 +29,7 @@ export async function invokeTool(
     io: ConfirmIo = terminalIo(),
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
-    const confirmedLocally: boolean =
-        !(await serverAsks(ctx, tool, yes)) && (await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany()));
+    const local: LocalConsent = await confirmLocally(ctx, tool, yes, io);
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -35,7 +39,7 @@ export async function invokeTool(
     }
     const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
     if (yes) printProgress(`Confirmado com --yes: ${required.challenge.summary ?? tool.name}`, ctx.output);
-    else if (confirmedLocally) printProgress(`Confirmado: ${required.challenge.summary ?? tool.name}`, ctx.output);
+    else if (coversCompany(tool, local, company)) printProgress(`Confirmado: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else await confirmChallenge(tool, required.challenge, io, company);
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, required.challenge.confirmationId, signal));
@@ -48,6 +52,22 @@ export async function invokeTool(
             { summary, impact, effect }
         );
     }
+}
+
+async function confirmLocally(ctx: CommandContext, tool: ToolManifestItem, yes: boolean, io: ConfirmIo): Promise<LocalConsent> {
+    if (await serverAsks(ctx, tool, yes)) return { confirmed: false, company: undefined };
+    const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
+    return { confirmed: await confirmEffect(tool, yes, io, company), company };
+}
+
+function coversCompany(tool: ToolManifestItem, local: LocalConsent, current: ActiveCompany | null | undefined): boolean {
+    if (!local.confirmed) return false;
+    if (tool.name === ASSUME_COMPANY && current === undefined) return true;
+    return companyId(local.company) === companyId(current);
+}
+
+function companyId(company: ActiveCompany | null | undefined): string | null | undefined {
+    return company === undefined || company === null ? company : company.id;
 }
 
 async function serverAsks(ctx: CommandContext, tool: ToolManifestItem, yes: boolean): Promise<boolean> {

@@ -34,13 +34,14 @@ export async function confirmChallenge(
     io: ConfirmIo = terminalIo(),
     company?: ActiveCompany | null
 ): Promise<void> {
-    const label: string = effectLabel(challenge.effect ?? tool.effect);
+    const effect: string = challenge.effect ?? tool.effect;
+    const label: string = effectLabel(effect);
     const lines: string[] = [`${label}: ${challenge.summary ?? tool.name}`, ...(challenge.impact ? [challenge.impact] : [])];
     if (!io.interactive) {
         throw new CliError(`${lines.join('\n')}\nRepita com --yes para confirmar.`, ExitCode.Forbidden, {
             summary: challenge.summary,
             impact: challenge.impact,
-            effect: challenge.effect
+            effect
         });
     }
     await ask(io, [...lines, ...companyLine(company)].join('\n'));

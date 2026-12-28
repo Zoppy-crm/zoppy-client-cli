@@ -203,6 +203,55 @@ describe('invokeTool', () => {
 
         expect(state.forgotten).toBe(0);
     });
+
+    it('I16 fora de TTY, quando o servidor confirma a tool, pede o desafio ao servidor e sai com 4 mostrando resumo e impacto, sem executar nem vazar confirmationId', async () => {
+        const proposalChallenge = new ConfirmationRequiredError(
+            {
+                confirmationId: 'conf-segredo-42',
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.',
+                impact: 'Custo estimado: R$ 48,00. Saldo insuficiente.',
+                effect: 'irreversible'
+            },
+            { errorType: 'CONFIRMATION_REQUIRED', details: { confirmationId: 'conf-segredo-42' } }
+        );
+        const { ctx, state } = fakeContext([proposalChallenge, ok], true);
+        const nonTty: ConfirmIo = { interactive: false, ask: async () => 's' };
+
+        const error = (await invokeTool(
+            ctx,
+            tool('schedule_campaign_proposal', 'irreversible'),
+            { proposalId: 'prop-1' },
+            false,
+            nonTty
+        ).catch((e: unknown) => e)) as CliError;
+
+        expect(error.exitCode).toBe(4);
+        expect(error.message).toContain('Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.');
+        expect(error.message).toContain('Custo estimado: R$ 48,00. Saldo insuficiente.');
+        expect(error.message).toContain('--yes');
+        expect(error.details).toEqual({
+            summary: 'Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.',
+            impact: 'Custo estimado: R$ 48,00. Saldo insuficiente.',
+            effect: 'irreversible'
+        });
+        expect(error.message).not.toContain('conf-segredo-42');
+        expect(JSON.stringify(error.details)).not.toContain('conf-segredo-42');
+        expect(state.calls).toEqual([undefined]);
+    });
+
+    it('I17 fora de TTY, quando o servidor não confirma a tool, sai com 4 mantendo a mensagem local sem chamar a api', async () => {
+        const { ctx, state } = fakeContext([ok], false);
+        const nonTty: ConfirmIo = { interactive: false, ask: async () => 's' };
+
+        const error = (await invokeTool(ctx, tool('purge_draft_export', 'irreversible'), {}, false, nonTty).catch(
+            (e: unknown) => e
+        )) as CliError;
+
+        expect(error.exitCode).toBe(4);
+        expect(error.message).toBe('Ação irreversível: purge_draft_export. Repita com --yes para confirmar.');
+        expect(error.details).toBeUndefined();
+        expect(state.calls).toEqual([]);
+    });
 });
 
 describe('invokeTool com o login refeito em outro terminal', () => {

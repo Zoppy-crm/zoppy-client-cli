@@ -18,7 +18,7 @@ export async function invokeTool(
     io: ConfirmIo = terminalIo(),
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
-    if (!(await serverAsks(ctx, tool, yes, io))) await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany());
+    if (!(await serverAsks(ctx, tool, yes))) await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany());
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -42,8 +42,8 @@ export async function invokeTool(
     }
 }
 
-async function serverAsks(ctx: CommandContext, tool: ToolManifestItem, yes: boolean, io: ConfirmIo): Promise<boolean> {
-    if (yes || !io.interactive || !asksBeforeRunning(tool)) return false;
+async function serverAsks(ctx: CommandContext, tool: ToolManifestItem, yes: boolean): Promise<boolean> {
+    if (yes || !asksBeforeRunning(tool)) return false;
     return ctx.manifest.confirmsRemotely(tool.name);
 }
 

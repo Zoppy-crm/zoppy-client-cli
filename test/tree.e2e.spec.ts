@@ -40,17 +40,22 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         ]);
     });
 
-    it('T2 (C3) irreversível pela árvore: sem --yes sai com 4 antes de chamar a api; com --yes despacha e completa a confirmação do servidor', async () => {
+    it('T2 (C3) irreversível pela árvore: sem --yes pede confirmação ao servidor e sai com 4 sem executar; com --yes despacha e completa a confirmação', async () => {
         await start();
 
         const refused = await runCli(['brain', 'opportunities', 'accept', '--arg', 'opportunityId=opp-1'], env);
-        const callsAfterRefusal = api.calls.length;
+        const callsAfterRefusal = [...api.calls];
         const accepted = await runCli(['brain', 'opportunities', 'accept', '--arg', 'opportunityId=opp-1', '--yes'], env);
 
         expect(refused.code).toBe(4);
-        expect(callsAfterRefusal).toBe(0);
+        expect(JSON.parse(refused.stderr).error.details).toEqual({
+            summary: 'Executar accept_opportunity',
+            effect: 'irreversible'
+        });
+        expect(refused.stderr).not.toContain('conf-');
+        expect(callsAfterRefusal).toEqual([{ name: 'accept_opportunity', args: { opportunityId: 'opp-1' } }]);
         expect(accepted.code).toBe(0);
-        expect(api.calls.at(-1)).toEqual({ name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-1' });
+        expect(api.calls.at(-1)).toEqual({ name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-2' });
     });
 
     it('T3 (C4) efeito dinâmico: sem --yes sai com 4 mostrando o resumo do servidor; com --yes repete com o confirmationId sem flag de token', async () => {
@@ -271,5 +276,71 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(help.stdout).toContain('segments');
         expect(help.stdout).toContain('company');
         expect(api.manifestReads()).toBe(reads);
+    });
+
+    it('T16 fora de TTY, irreversível confirmada pelo servidor mostra resumo, impacto e effect no JSON, sai com 4 sem executar e sem vazar confirmationId', async () => {
+        await start();
+        api.addTool({
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible',
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: { type: 'object', properties: { proposalId: { type: 'string' } }, required: ['proposalId'] },
+            confirmsRemotely: true,
+            challenge: {
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.',
+                impact: 'Custo estimado: R$ 48,00. Saldo insuficiente (disponível: R$ 12,00).',
+                effect: 'irreversible'
+            }
+        });
+
+        const refused = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--verbose'], env);
+        const callsAfterRefusal = [...api.calls];
+        const accepted = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--yes'], env);
+
+        expect(refused.code).toBe(4);
+        expect(refused.stdout).toBe('');
+        const error = JSON.parse(refused.stderr.trim().split('\n').pop() as string).error;
+        expect(error.exitCode).toBe(4);
+        expect(error.message).toContain('Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.');
+        expect(error.message).toContain('Custo estimado: R$ 48,00. Saldo insuficiente (disponível: R$ 12,00).');
+        expect(error.message).toContain('--yes');
+        expect(error.details).toEqual({
+            summary: 'Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.',
+            impact: 'Custo estimado: R$ 48,00. Saldo insuficiente (disponível: R$ 12,00).',
+            effect: 'irreversible'
+        });
+        expect(refused.stderr).not.toContain('conf-');
+        expect(callsAfterRefusal).toEqual([{ name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } }]);
+        expect(accepted.code).toBe(0);
+        expect(api.calls.slice(1)).toEqual([
+            { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } },
+            { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' }, confirmationId: 'conf-2' }
+        ]);
+    });
+
+    it('T17 fora de TTY, irreversível que o servidor não confirma mantém a mensagem local sem chamar a api', async () => {
+        await start();
+        api.addTool({
+            name: 'purge_draft_export',
+            domain: 'exportacoes',
+            cliPath: 'exports.purge',
+            effect: 'irreversible',
+            description: 'Apaga exportações em rascunho.',
+            inputSchema: { type: 'object', properties: { exportId: { type: 'string' } }, required: ['exportId'] },
+            confirmsRemotely: false
+        });
+
+        const refused = await runCli(['exports', 'purge', '--export-id', 'exp-1'], env);
+
+        expect(refused.code).toBe(4);
+        expect(refused.stdout).toBe('');
+        const error = JSON.parse(refused.stderr).error;
+        expect(error).toEqual({
+            message: 'Ação irreversível: purge_draft_export. Repita com --yes para confirmar.',
+            exitCode: 4
+        });
+        expect(api.calls).toEqual([]);
     });
 });

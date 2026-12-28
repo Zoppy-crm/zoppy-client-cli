@@ -19,13 +19,14 @@ export async function confirmEffect(
     yes: boolean,
     io: ConfirmIo = terminalIo(),
     company?: ActiveCompany | null
-): Promise<void> {
-    if (yes || !asksBeforeRunning(tool)) return;
+): Promise<boolean> {
+    if (yes || !asksBeforeRunning(tool)) return false;
     const label: string = effectLabel(tool.effect);
     if (!io.interactive) {
         throw new CliError(`${label}: ${tool.name}. Repita com --yes para confirmar.`, ExitCode.Forbidden);
     }
     await ask(io, [`${label}: ${tool.name} — ${tool.description}`, ...companyLine(company)].join('\n'));
+    return true;
 }
 
 export async function confirmChallenge(
@@ -34,13 +35,14 @@ export async function confirmChallenge(
     io: ConfirmIo = terminalIo(),
     company?: ActiveCompany | null
 ): Promise<void> {
-    const label: string = effectLabel(challenge.effect ?? tool.effect);
+    const effect: string = challenge.effect ?? tool.effect;
+    const label: string = effectLabel(effect);
     const lines: string[] = [`${label}: ${challenge.summary ?? tool.name}`, ...(challenge.impact ? [challenge.impact] : [])];
     if (!io.interactive) {
         throw new CliError(`${lines.join('\n')}\nRepita com --yes para confirmar.`, ExitCode.Forbidden, {
             summary: challenge.summary,
             impact: challenge.impact,
-            effect: challenge.effect
+            effect
         });
     }
     await ask(io, [...lines, ...companyLine(company)].join('\n'));

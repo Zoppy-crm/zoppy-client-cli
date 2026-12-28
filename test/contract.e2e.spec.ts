@@ -250,4 +250,101 @@ describe('resposta 200 fora do contrato', () => {
         expect(JSON.parse(run.stdout).data.status).toBe('READY');
         expect(api.calls.map((call) => call.name)).toEqual(['generate_campaign', 'poll', 'poll', 'poll']);
     });
+
+    it('RC14 catálogo sem effect, com confirmationId e confirmação dinâmica: sai com 4 e nenhum POST', async () => {
+        api.replaceAnswer({
+            path: CATALOG,
+            body: JSON.stringify([
+                {
+                    name: 'update_workflow',
+                    domain: 'workflows',
+                    cliPath: 'workflows.update',
+                    description: 'Edita um workflow.',
+                    inputSchema: {
+                        type: 'object',
+                        properties: { id: { type: 'string' }, confirmationId: { type: 'string' } },
+                        required: ['id']
+                    }
+                }
+            ])
+        });
+
+        const run = await runCli(['workflows', 'update', '--id', 'wf-rascunho'], env);
+
+        expect(run.code).toBe(4);
+        expect(run.stdout).toBe('');
+        expect(lastErrorOf(run).message).toContain('--yes');
+        expect(api.calls).toEqual([]);
+    });
+
+    it('RC15 catálogo antigo sem alwaysConfirms (com confirmationId no schema): aceito, sai com 4 e nenhum POST', async () => {
+        api.replaceAnswer({
+            path: CATALOG,
+            body: JSON.stringify([
+                {
+                    name: 'accept_opportunity',
+                    domain: 'cerebro',
+                    cliPath: 'brain.opportunities.accept',
+                    effect: 'irreversible',
+                    description: 'Aceita uma oportunidade.',
+                    inputSchema: {
+                        type: 'object',
+                        properties: { opportunityId: { type: 'string' }, confirmationId: { type: 'string' } }
+                    }
+                }
+            ])
+        });
+
+        const run = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-1'], env);
+
+        expect(run.code).toBe(4);
+        expect(run.stdout).toBe('');
+        expect(lastErrorOf(run)).toEqual({
+            message: 'Ação irreversível: accept_opportunity. Repita com --yes para confirmar.',
+            exitCode: 4
+        });
+        expect(api.calls).toEqual([]);
+    });
+
+    it.each<[string, unknown]>([
+        ['texto "true"', 'true'],
+        ['número 1', 1],
+        ['nulo', null]
+    ])(
+        'RC16 catálogo com alwaysConfirms em %s: aceito sem erro de contrato, campo descartado, sai com 4 e nenhum POST',
+        async (_case, value) => {
+            await runCli(['whoami'], env);
+            api.replaceAnswer({
+                path: CATALOG,
+                body: JSON.stringify([
+                    {
+                        name: 'accept_opportunity',
+                        domain: 'cerebro',
+                        cliPath: 'brain.opportunities.accept',
+                        effect: 'irreversible',
+                        description: 'Aceita uma oportunidade.',
+                        inputSchema: {
+                            type: 'object',
+                            properties: { opportunityId: { type: 'string' }, confirmationId: { type: 'string' } }
+                        },
+                        alwaysConfirms: value
+                    }
+                ])
+            });
+
+            const run = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-1'], env);
+            const cached = JSON.parse(await readFile(join(dir, 'cache', 'manifest-custom.json'), 'utf8')) as {
+                tools: Array<Record<string, unknown>>;
+            };
+
+            expect(run.code).toBe(4);
+            expect(run.stdout).toBe('');
+            expect(lastErrorOf(run)).toEqual({
+                message: 'Ação irreversível: accept_opportunity. Repita com --yes para confirmar.',
+                exitCode: 4
+            });
+            expect(cached.tools[0]).not.toHaveProperty('alwaysConfirms');
+            expect(api.calls.filter((call) => call.name === 'accept_opportunity')).toEqual([]);
+        }
+    );
 });

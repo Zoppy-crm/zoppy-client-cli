@@ -5,6 +5,12 @@ import { failFromResponse, HttpResponse, recordOf, request } from './http.js';
 
 export type ToolEffect = 'read' | 'draft' | 'live' | 'irreversible';
 
+const CONFIRMED_EFFECTS: ReadonlySet<string> = new Set<ToolEffect>(['live', 'irreversible']);
+
+export function isConfirmedEffect(effect: unknown): boolean {
+    return typeof effect === 'string' && CONFIRMED_EFFECTS.has(effect);
+}
+
 export interface ToolManifestItem {
     name: string;
     domain: string;
@@ -13,7 +19,7 @@ export interface ToolManifestItem {
     description: string;
     inputSchema: Record<string, unknown>;
     annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
-    confirmsRemotely?: boolean;
+    alwaysConfirms?: boolean;
 }
 
 interface ApiCall {
@@ -115,12 +121,20 @@ export class McpClient {
 }
 
 function catalogOf(body: unknown): ToolManifestItem[] {
-    if (Array.isArray(body) && body.every(isManifestItem)) return body;
+    if (Array.isArray(body) && body.every(isManifestItem)) return body.map(normalizeManifestItem);
     throw new CliError('O catálogo de tools não veio no formato da API. Tente de novo em instantes.', ExitCode.Transient);
 }
 
 function isManifestItem(item: unknown): item is ToolManifestItem {
     return typeof recordOf(item).name === 'string';
+}
+
+function normalizeManifestItem(item: ToolManifestItem): ToolManifestItem {
+    const alwaysConfirms: unknown = recordOf(item).alwaysConfirms;
+    if (alwaysConfirms === undefined || typeof alwaysConfirms === 'boolean') return item;
+    const normalized: ToolManifestItem = { ...item };
+    delete normalized.alwaysConfirms;
+    return normalized;
 }
 
 function toolResultOf(name: string, body: unknown): ToolCallResult {

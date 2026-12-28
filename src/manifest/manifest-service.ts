@@ -1,4 +1,4 @@
-import { McpClient, ToolManifestItem } from '../api/mcp-client.js';
+import { isConfirmedEffect, McpClient, ToolManifestItem } from '../api/mcp-client.js';
 import { SessionManager } from '../auth/session-manager.js';
 import { Session } from '../auth/session-store.js';
 import { CLI_VERSION } from '../config/version.js';
@@ -60,7 +60,9 @@ export class ManifestService {
 
     public async confirmsRemotely(name: string): Promise<boolean> {
         const current: ToolManifestItem[] = await this.tools({ refresh: true });
-        return current.some((tool: ToolManifestItem) => tool.name === name && tool.confirmsRemotely === true);
+        return current.some(
+            (tool: ToolManifestItem) => tool.name === name && isConfirmedEffect(tool.effect) && tool.alwaysConfirms === true
+        );
     }
 
     public async forget(env: string): Promise<void> {
@@ -149,5 +151,5 @@ function withoutHiddenProperties(tool: ToolManifestItem): ToolManifestItem {
     const required: unknown = tool.inputSchema.required;
     const schema: Record<string, unknown> = { ...tool.inputSchema, properties: visible };
     if (Array.isArray(required)) schema.required = required.filter((name: unknown) => !HIDDEN_PROPERTIES.includes(String(name)));
-    return { ...tool, inputSchema: schema, confirmsRemotely: CONFIRMATION_PROPERTY in properties };
+    return { ...tool, inputSchema: schema };
 }

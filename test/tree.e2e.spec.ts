@@ -40,17 +40,22 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         ]);
     });
 
-    it('T2 (C3) irreversível pela árvore: sem --yes sai com 4 antes de chamar a api; com --yes despacha e completa a confirmação do servidor', async () => {
+    it('T2 (C3) irreversível pela árvore: sem --yes pede confirmação ao servidor e sai com 4 sem executar; com --yes despacha e completa a confirmação', async () => {
         await start();
 
         const refused = await runCli(['brain', 'opportunities', 'accept', '--arg', 'opportunityId=opp-1'], env);
-        const callsAfterRefusal = api.calls.length;
+        const callsAfterRefusal = [...api.calls];
         const accepted = await runCli(['brain', 'opportunities', 'accept', '--arg', 'opportunityId=opp-1', '--yes'], env);
 
         expect(refused.code).toBe(4);
-        expect(callsAfterRefusal).toBe(0);
+        expect(JSON.parse(refused.stderr).error.details).toEqual({
+            summary: 'Executar accept_opportunity',
+            effect: 'irreversible'
+        });
+        expect(refused.stderr).not.toContain('conf-');
+        expect(callsAfterRefusal).toEqual([{ name: 'accept_opportunity', args: { opportunityId: 'opp-1' } }]);
         expect(accepted.code).toBe(0);
-        expect(api.calls.at(-1)).toEqual({ name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-1' });
+        expect(api.calls.at(-1)).toEqual({ name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-2' });
     });
 
     it('T3 (C4) efeito dinâmico: sem --yes sai com 4 mostrando o resumo do servidor; com --yes repete com o confirmationId sem flag de token', async () => {
@@ -271,5 +276,210 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         expect(help.stdout).toContain('segments');
         expect(help.stdout).toContain('company');
         expect(api.manifestReads()).toBe(reads);
+    });
+
+    it('T16 fora de TTY, irreversível com alwaysConfirms true mostra resumo, impacto e effect no JSON, sai com 4 sem executar e sem vazar confirmationId', async () => {
+        await start();
+        api.addTool({
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible',
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: { type: 'object', properties: { proposalId: { type: 'string' } }, required: ['proposalId'] },
+            alwaysConfirms: true,
+            challenge: {
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.',
+                impact: 'Custo estimado: R$ 48,00. Saldo insuficiente (disponível: R$ 12,00).',
+                effect: 'irreversible'
+            }
+        });
+
+        const refused = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--verbose'], env);
+        const callsAfterRefusal = [...api.calls];
+        const accepted = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--yes'], env);
+
+        expect(refused.code).toBe(4);
+        expect(refused.stdout).toBe('');
+        const error = JSON.parse(refused.stderr.trim().split('\n').pop() as string).error;
+        expect(error.exitCode).toBe(4);
+        expect(error.message).toContain('Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.');
+        expect(error.message).toContain('Custo estimado: R$ 48,00. Saldo insuficiente (disponível: R$ 12,00).');
+        expect(error.message).toContain('--yes');
+        expect(error.details).toEqual({
+            summary: 'Agendar campanha "Volta às aulas" para 320 clientes em 2026-12-29 às 14:00.',
+            impact: 'Custo estimado: R$ 48,00. Saldo insuficiente (disponível: R$ 12,00).',
+            effect: 'irreversible'
+        });
+        expect(refused.stderr).not.toContain('conf-');
+        expect(callsAfterRefusal).toEqual([{ name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } }]);
+        expect(accepted.code).toBe(0);
+        expect(api.calls.slice(1)).toEqual([
+            { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } },
+            { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' }, confirmationId: 'conf-2' }
+        ]);
+    });
+
+    it('T17 fora de TTY, irreversível com alwaysConfirms false (mesmo com confirmationId no schema) mantém a mensagem local sem chamar a ferramenta', async () => {
+        await start();
+        api.addTool({
+            name: 'purge_draft_export',
+            domain: 'exportacoes',
+            cliPath: 'exports.purge',
+            effect: 'irreversible',
+            description: 'Apaga exportações em rascunho.',
+            inputSchema: {
+                type: 'object',
+                properties: { exportId: { type: 'string' }, confirmationId: { type: 'string' } },
+                required: ['exportId']
+            },
+            alwaysConfirms: false
+        });
+
+        const refused = await runCli(['exports', 'purge', '--export-id', 'exp-1'], env);
+
+        expect(refused.code).toBe(4);
+        expect(refused.stdout).toBe('');
+        const error = JSON.parse(refused.stderr).error;
+        expect(error).toEqual({
+            message: 'Ação irreversível: purge_draft_export. Repita com --yes para confirmar.',
+            exitCode: 4
+        });
+        expect(api.calls).toEqual([]);
+    });
+
+    it('T18 cache antigo dizendo alwaysConfirms true e releitura dizendo false não envia POST e sai com 4', async () => {
+        await start();
+        const proposal = {
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible' as const,
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: {
+                type: 'object',
+                properties: { proposalId: { type: 'string' }, confirmationId: { type: 'string' } },
+                required: ['proposalId']
+            }
+        };
+        api.addTool({ ...proposal, alwaysConfirms: true });
+        await runCli(['whoami'], env);
+        await runCli(['tools', 'list'], env);
+        const cachedBefore = JSON.parse(await readFile(join(dir, 'cache', 'manifest-custom.json'), 'utf8')) as {
+            tools: Array<{ name: string; alwaysConfirms?: boolean }>;
+        };
+        expect(cachedBefore.tools.find((item) => item.name === 'schedule_campaign_proposal')?.alwaysConfirms).toBe(true);
+        api.removeTool('schedule_campaign_proposal');
+        api.addTool({ ...proposal, alwaysConfirms: false });
+
+        const refused = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1'], env);
+
+        expect(refused.code).toBe(4);
+        expect(refused.stdout).toBe('');
+        expect(JSON.parse(refused.stderr).error).toEqual({
+            message: 'Ação irreversível: schedule_campaign_proposal. Repita com --yes para confirmar.',
+            exitCode: 4
+        });
+        expect(api.calls.filter((call) => call.name === 'schedule_campaign_proposal')).toEqual([]);
+    });
+
+    it('T19 --quiet --fields com confirmação remota traz o erro completo no stderr e stdout vazio', async () => {
+        await start();
+        api.addTool({
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible',
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: { type: 'object', properties: { proposalId: { type: 'string' } }, required: ['proposalId'] },
+            alwaysConfirms: true,
+            challenge: {
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes.',
+                impact: 'Custo estimado: R$ 48,00.',
+                effect: 'irreversible'
+            }
+        });
+
+        const refused = await runCli(
+            ['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--quiet', '--fields', 'data.id'],
+            env
+        );
+
+        expect(refused.code).toBe(4);
+        expect(refused.stdout).toBe('');
+        expect(JSON.parse(refused.stderr).error).toEqual({
+            message:
+                'Ação irreversível: Agendar campanha "Volta às aulas" para 320 clientes.\nCusto estimado: R$ 48,00.\nRepita com --yes para confirmar.',
+            exitCode: 4,
+            details: {
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes.',
+                impact: 'Custo estimado: R$ 48,00.',
+                effect: 'irreversible'
+            }
+        });
+        expect(refused.stderr).not.toContain('conf-');
+        expect(api.calls).toEqual([{ name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } }]);
+    });
+
+    it('T20 --yes --verbose mascara o confirmationId no segundo POST e executa com sucesso', async () => {
+        await start();
+        api.addTool({
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible',
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: { type: 'object', properties: { proposalId: { type: 'string' } }, required: ['proposalId'] },
+            alwaysConfirms: true,
+            challenge: {
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes.',
+                impact: 'Custo estimado: R$ 48,00.',
+                effect: 'irreversible'
+            }
+        });
+
+        const accepted = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--yes', '--verbose'], env);
+
+        expect(accepted.code).toBe(0);
+        expect(accepted.stdout).not.toContain('conf-');
+        expect(accepted.stderr).toContain('"confirmationId":"[redacted]"');
+        expect(accepted.stderr).not.toContain('conf-');
+        const postBodies: string[] = accepted.stderr.split('\n').filter((line: string) => line.startsWith('   body: {"arguments":'));
+        expect(postBodies).toEqual([
+            '   body: {"arguments":{"proposalId":"prop-1"}}',
+            '   body: {"arguments":{"proposalId":"prop-1"},"confirmationId":"[redacted]"}'
+        ]);
+        expect(api.calls).toEqual([
+            { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } },
+            { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' }, confirmationId: 'conf-1' }
+        ]);
+    });
+
+    it('T21 ação sensível com catálogo já guardado e falha na releitura obrigatória sai com erro e não envia POST', async () => {
+        await start();
+        api.addTool({
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible',
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: { type: 'object', properties: { proposalId: { type: 'string' } }, required: ['proposalId'] },
+            alwaysConfirms: true
+        });
+        await runCli(['whoami'], env);
+        await runCli(['tools', 'list'], env);
+        const cached = JSON.parse(await readFile(join(dir, 'cache', 'manifest-custom.json'), 'utf8')) as {
+            tools: Array<{ name: string; alwaysConfirms?: boolean }>;
+        };
+        expect(cached.tools.find((item) => item.name === 'schedule_campaign_proposal')?.alwaysConfirms).toBe(true);
+        api.replaceAnswer({ path: '/api/mcp/tools', body: '<html>erro</html>' });
+
+        const failed = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1'], env);
+
+        expect(failed.code).toBe(7);
+        expect(failed.stdout).toBe('');
+        expect(JSON.parse(failed.stderr).error.exitCode).toBe(7);
+        expect(api.replacedAnswers()).toBe(1);
+        expect(api.calls.filter((call) => call.name === 'schedule_campaign_proposal')).toEqual([]);
     });
 });

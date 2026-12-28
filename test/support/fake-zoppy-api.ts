@@ -9,6 +9,8 @@ export interface FakeTool {
     effect: 'read' | 'draft' | 'live' | 'irreversible';
     description: string;
     inputSchema: Record<string, unknown>;
+    alwaysConfirms?: boolean;
+    challenge?: { summary?: string; impact?: string; effect?: string };
 }
 
 interface Grant {
@@ -195,10 +197,25 @@ const DYNAMIC_TOOL: FakeTool = {
 
 const isSensitive = (tool: FakeTool): boolean => tool.effect === 'live' || tool.effect === 'irreversible';
 
-const withConfirmationId = (tool: FakeTool): FakeTool => {
-    if (!isSensitive(tool)) return tool;
-    const properties = { ...(tool.inputSchema.properties as Record<string, unknown> | undefined), confirmationId: { type: 'string' } };
-    return { ...tool, inputSchema: { ...tool.inputSchema, properties } };
+const serverConfirms = (tool: FakeTool): boolean => tool.alwaysConfirms ?? isSensitive(tool);
+
+const manifestItemOf = (tool: FakeTool): Record<string, unknown> => {
+    const alwaysConfirms: boolean = serverConfirms(tool);
+    const inputSchema: Record<string, unknown> = alwaysConfirms
+        ? {
+              ...tool.inputSchema,
+              properties: { ...(tool.inputSchema.properties as Record<string, unknown> | undefined), confirmationId: { type: 'string' } }
+          }
+        : tool.inputSchema;
+    return {
+        name: tool.name,
+        domain: tool.domain,
+        cliPath: tool.cliPath,
+        effect: tool.effect,
+        description: tool.description,
+        inputSchema,
+        alwaysConfirms
+    };
 };
 
 const COMPANIES = [
@@ -371,7 +388,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                 activeCompany ? tools : tools.filter((tool: FakeTool) => tool.domain === 'conta' || tool.name === 'whoami');
             if (url.pathname === '/api/mcp/tools' && req.method === 'GET') {
                 manifestReads += 1;
-                return send(200, visible().map(withConfirmationId));
+                return send(200, visible().map(manifestItemOf));
             }
             const name = decodeURIComponent(url.pathname.replace('/api/mcp/tools/', ''));
             const parsed = JSON.parse(body || '{}') as { arguments?: Record<string, unknown>; confirmationId?: string };
@@ -386,12 +403,13 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                     statusCode: 404
                 });
             }
-            if (isSensitive(tool) || (tool.name === 'update_workflow' && args.id === 'wf-ativo')) {
+            if (serverConfirms(tool) || (tool.name === 'update_workflow' && args.id === 'wf-ativo')) {
                 const fingerprint = JSON.stringify([name, args]);
                 const id = parsed.confirmationId;
                 if (!id || pending.get(id) !== fingerprint || stale) {
                     const confirmationId = `conf-${(challenges += 1)}`;
                     pending.set(confirmationId, fingerprint);
+                    const challenge = tool.challenge;
                     return send(409, {
                         title: 'Confirmação necessária',
                         message: 'Esta ação precisa de confirmação.',
@@ -401,10 +419,14 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
                             problems: [],
                             confirmationId,
                             expiresAt: new Date(Date.now() + 600_000).toISOString(),
-                            summary: tool.name === 'update_workflow' ? 'Editar o workflow ativo "Boas-vindas"' : `Executar ${tool.name}`,
-                            impact: tool.name === 'update_workflow' ? 'Muda o fluxo de 120 clientes em andamento.' : undefined,
+                            summary:
+                                challenge?.summary ??
+                                (tool.name === 'update_workflow' ? 'Editar o workflow ativo "Boas-vindas"' : `Executar ${tool.name}`),
+                            impact:
+                                challenge?.impact ??
+                                (tool.name === 'update_workflow' ? 'Muda o fluxo de 120 clientes em andamento.' : undefined),
                             toolName: tool.name,
-                            effect: 'live'
+                            effect: challenge?.effect ?? (tool.name === 'update_workflow' ? 'live' : tool.effect)
                         }
                     });
                 }

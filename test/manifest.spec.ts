@@ -208,13 +208,14 @@ describe('ManifestService', () => {
     });
 
     it.each([
-        ['o servidor deixou de confirmar', true, false],
-        ['o servidor passou a confirmar', false, true]
+        ['o servidor deixou de confirmar sempre', true, false],
+        ['o servidor passou a confirmar sempre', false, true]
     ])('M16 catálogo guardado de quando %s: vale a resposta atual, sem mostrar o confirmationId', async (_name, before, now) => {
-        const listed = (confirms: boolean): ToolManifestItem => ({
+        const listed = (alwaysConfirms: boolean): ToolManifestItem => ({
             ...tool,
             effect: 'irreversible',
-            inputSchema: { type: 'object', properties: confirms ? { confirmationId: { type: 'string' } } : {} }
+            alwaysConfirms,
+            inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } } }
         });
         const answers: ToolManifestItem[] = [listed(before), listed(now)];
         const mcp = { listTools: async () => [answers.shift()] } as unknown as McpClient;
@@ -232,6 +233,7 @@ describe('ManifestService', () => {
             ...tool,
             name: 'delete_segment',
             effect: 'irreversible',
+            alwaysConfirms: true,
             inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } } }
         };
         const answers: ToolManifestItem[][] = [[removed], [tool]];
@@ -239,6 +241,27 @@ describe('ManifestService', () => {
         const catalog = new ManifestService(new ManifestCache(dir), mcp, { current: async () => session } as unknown as SessionManager);
         await catalog.observeCompany({ id: 'c-1', name: 'Loja Um' });
         await catalog.tools();
+
+        expect(await catalog.confirmsRemotely('delete_segment')).toBe(false);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+        ['alwaysConfirms ausente (catálogo antigo)', { effect: 'irreversible' }],
+        ['alwaysConfirms false', { effect: 'irreversible', alwaysConfirms: false }],
+        ['alwaysConfirms em texto', { effect: 'irreversible', alwaysConfirms: 'true' }],
+        ['alwaysConfirms em número', { effect: 'irreversible', alwaysConfirms: 1 }],
+        ['alwaysConfirms nulo', { effect: 'irreversible', alwaysConfirms: null }],
+        ['efeito desconhecido mesmo com alwaysConfirms true', { effect: 'destructive', alwaysConfirms: true }],
+        ['sem effect mesmo com alwaysConfirms true', { effect: undefined, alwaysConfirms: true }]
+    ])('M18 %s com confirmationId no schema não dispensa a confirmação local', async (_case, overrides) => {
+        const item = {
+            ...tool,
+            name: 'delete_segment',
+            inputSchema: { type: 'object', properties: { confirmationId: { type: 'string' } } },
+            ...overrides
+        } as ToolManifestItem;
+        const mcp = { listTools: async () => [item] } as unknown as McpClient;
+        const catalog = new ManifestService(new ManifestCache(dir), mcp, { current: async () => session } as unknown as SessionManager);
 
         expect(await catalog.confirmsRemotely('delete_segment')).toBe(false);
     });

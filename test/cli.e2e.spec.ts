@@ -109,20 +109,26 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         });
     });
 
-    it('E7 call de tool irreversível sem --yes fora de TTY sai com 4 sem chamar a api; com --yes chama', async () => {
+    it('E7 call de tool irreversível confirmada pelo servidor sem --yes fora de TTY pede confirmação e sai com 4 sem executar; com --yes chama', async () => {
         await loginThroughBrowser(env);
 
         const refused = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-1'], env);
-        const callsAfterRefusal = api.calls.length;
+        const callsAfterRefusal = [...api.calls];
         const accepted = await runCli(['call', 'accept_opportunity', '--arg', 'opportunityId=opp-1', '--yes'], env);
 
         expect(refused.code).toBe(4);
+        expect(JSON.parse(refused.stderr).error).toMatchObject({
+            exitCode: 4,
+            details: { summary: 'Executar accept_opportunity', effect: 'irreversible' }
+        });
         expect(JSON.parse(refused.stderr).error.message).toContain('--yes');
-        expect(callsAfterRefusal).toBe(0);
+        expect(refused.stderr).not.toContain('conf-');
+        expect(callsAfterRefusal).toEqual([{ name: 'accept_opportunity', args: { opportunityId: 'opp-1' } }]);
         expect(accepted.code).toBe(0);
         expect(api.calls).toEqual([
             { name: 'accept_opportunity', args: { opportunityId: 'opp-1' } },
-            { name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-1' }
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-1' } },
+            { name: 'accept_opportunity', args: { opportunityId: 'opp-1' }, confirmationId: 'conf-2' }
         ]);
     });
 

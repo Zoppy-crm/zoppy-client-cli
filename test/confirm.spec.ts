@@ -74,4 +74,28 @@ describe('confirmChallenge (o servidor pediu confirmação: efeito dinâmico)', 
     it('E33 no terminal, resposta não cancela com 4', async () => {
         expect(await exitCodeOf(confirmChallenge(tool('draft'), challenge, io(true, 'n')))).toBe(4);
     });
+
+    it('E34 fora de TTY sai com 4 levando summary, impact e effect nos detalhes (com fallback para o efeito da tool) e sem confirmationId', async () => {
+        const error = (await confirmChallenge(
+            tool('irreversible'),
+            {
+                confirmationId: 'conf-segredo-99',
+                summary: 'Agendar campanha "Volta às aulas" para 320 clientes às 14h.',
+                impact: 'Custo estimado: R$ 48,00. Saldo insuficiente.'
+            },
+            io(false)
+        ).catch((e: unknown) => e)) as CliError;
+
+        expect(error.exitCode).toBe(4);
+        expect(error.message).toContain('Ação irreversível: Agendar campanha "Volta às aulas" para 320 clientes às 14h.');
+        expect(error.message).toContain('Custo estimado: R$ 48,00. Saldo insuficiente.');
+        expect(error.message).toContain('--yes');
+        expect(error.details).toEqual({
+            summary: 'Agendar campanha "Volta às aulas" para 320 clientes às 14h.',
+            impact: 'Custo estimado: R$ 48,00. Saldo insuficiente.',
+            effect: 'irreversible'
+        });
+        expect(error.message).not.toContain('conf-segredo-99');
+        expect(JSON.stringify(error.details)).not.toContain('conf-segredo-99');
+    });
 });

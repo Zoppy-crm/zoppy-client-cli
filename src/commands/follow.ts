@@ -18,6 +18,12 @@ const SUCCESS_STATUSES: ReadonlySet<string> = new Set(['completed', 'created']);
 const MAX_TRANSIENT_FAILURES = 3;
 const MAX_POLL_ROUNDS = 30;
 const POLL_PAUSE_MS = 1_000;
+const CONTROLS_JSON_KEEPS = /[\u007f-\u009f\u2028\u2029]/g;
+
+export interface TaskQuestion {
+    text: string;
+    options: string[];
+}
 
 export interface TaskView {
     id: string;
@@ -25,6 +31,7 @@ export interface TaskView {
     statusLabel?: string;
     progress?: { step?: number; toolName?: string | null; text?: string | null } | null;
     failureReason?: string | null;
+    question?: TaskQuestion | null;
 }
 
 interface AsyncOperation {
@@ -129,13 +136,28 @@ export async function watchTask(
 export function taskFailure(task: TaskView): CliError | undefined {
     const status: string = task.status.toLowerCase();
     if (SUCCESS_STATUSES.has(status)) return undefined;
+    const details: Record<string, unknown> = { taskId: task.id, status: task.status };
+    if (task.question) return new CliError(questionMessage(task.id, task.question), ExitCode.Generic, details);
     const label: string = task.statusLabel ?? task.status;
     const reason: string = task.failureReason ? `: ${task.failureReason.replace(/\.+$/, '')}` : '';
     const hint: string = status === 'paused' ? ` Retome com: zoppy tasks resume ${task.id}` : '';
-    return new CliError(`A tarefa parou com status "${label}"${reason}.${hint}`, ExitCode.Generic, {
-        taskId: task.id,
-        status: task.status
-    });
+    return new CliError(`A tarefa parou com status "${label}"${reason}.${hint}`, ExitCode.Generic, details);
+}
+
+function questionMessage(taskId: string, question: TaskQuestion): string {
+    const options: string[] = question.options.map((option: string) => `- ${quoted(option)}`);
+    return [
+        `A tarefa espera a sua resposta: ${quoted(question.text)}`,
+        ...(options.length > 0 ? ['Opções:', ...options] : []),
+        `Responda com: zoppy tasks resume ${taskId} --answer "<sua resposta>"`
+    ].join('\n');
+}
+
+function quoted(text: string): string {
+    return JSON.stringify(text).replace(
+        CONTROLS_JSON_KEEPS,
+        (control: string) => `\\u${control.charCodeAt(0).toString(16).padStart(4, '0')}`
+    );
 }
 
 function stoppedWatching(taskId: string): CliError {
@@ -207,7 +229,9 @@ async function pollUntilDone(
             } catch (error) {
                 if (interrupted(error, interruption)) throw stoppedPolling(current);
                 if (!isTransient(error) || ++failures > MAX_TRANSIENT_FAILURES) throw error;
-                printProgress(`Falha temporária no poll (${(error as Error).message}); tentando de novo.`, ctx.output);
+                if (round < MAX_POLL_ROUNDS - 1) {
+                    printProgress(`Falha temporária no poll (${(error as Error).message}); tentando de novo.`, ctx.output);
+                }
             }
             if (interruption.stopped) throw stoppedPolling(current);
         }

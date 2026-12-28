@@ -91,6 +91,7 @@ const WORK_TOOLS: FakeTool[] = [
     ),
     fakeTool('get_task', 'tasks', 'tasks.get', 'read', { taskId: { type: 'string' } }, ['taskId']),
     fakeTool('pause_task', 'tasks', 'tasks.pause', 'draft', { taskId: { type: 'string' } }, ['taskId']),
+    fakeTool('resume_task', 'tasks', 'tasks.resume', 'draft', { taskId: { type: 'string' }, answer: { type: 'string' } }, ['taskId']),
     fakeTool('cancel_task', 'tasks', 'tasks.cancel', 'draft', { taskId: { type: 'string' } }, ['taskId']),
     fakeTool('generate_campaign', 'campanhas', 'campaigns.generate', 'draft', { goal: { type: 'string' } }),
     fakeTool('poll', 'jobs', 'jobs.poll', 'read', { job: { type: 'string' }, requestId: { type: 'string' } }, ['job', 'requestId']),
@@ -99,6 +100,8 @@ const WORK_TOOLS: FakeTool[] = [
     fakeTool('list_recipes', 'roteiros', 'recipes.list', 'read', {}),
     fakeTool('load_recipe', 'roteiros', 'recipes.load', 'read', { recipe: { type: 'string' } }, ['recipe'])
 ];
+
+export const TASK_QUESTION = { text: 'Qual público usar?', options: ['Clientes "VIP"', 'Novos'] };
 
 export const RECIPES = [
     { key: 'black-friday', name: 'Black Friday', whenToUse: 'Planejar ações de Black Friday.', content: '1. Olhe o ano passado.' },
@@ -480,8 +483,14 @@ function answerTool(
     send(200, { data: { echo: args }, activeCompany });
 }
 
+interface FakeTask {
+    brief: string;
+    reads: number;
+    answer?: string;
+}
+
 interface WorkState {
-    tasks: Map<string, { brief: string; reads: number }>;
+    tasks: Map<string, FakeTask>;
     polls: number;
     tickets: Set<string>;
     mappingReads: number;
@@ -513,10 +522,18 @@ function answerWork(
         work.tasks.set(id, { brief: String(args.brief ?? ''), reads: 0 });
         return reply({ task: { id, kind: args.kind, status: 'queued', statusLabel: 'na fila', progress: null } });
     }
-    if (name === 'get_task' || name === 'pause_task' || name === 'cancel_task') {
+    if (name === 'get_task' || name === 'pause_task' || name === 'cancel_task' || name === 'resume_task') {
         const task = work.tasks.get(String(args.taskId));
         if (!task) return send(404, { title: 'Erro', message: 'Tarefa não encontrada.', errorType: 'NOT_FOUND', statusCode: 404 });
         if (name === 'get_task' && task.brief.includes('travada') && task.reads >= 1) return void (work.hanging += 1);
+        if (name === 'resume_task' && isAwaitingAnswer(task) && !args.answer)
+            return send(422, {
+                title: 'Erro',
+                message: 'A tarefa espera uma resposta.',
+                errorType: 'COPILOT_TASK_ANSWER_REJECTED',
+                statusCode: 422
+            });
+        if (name === 'resume_task') task.answer = args.answer as string | undefined;
         return reply({ task: taskView(String(args.taskId), task, name) });
     }
     if (name === 'generate_campaign') {
@@ -565,9 +582,15 @@ function answerWork(
     });
 }
 
-function taskView(id: string, task: { brief: string; reads: number }, action: string): Record<string, unknown> {
+function isAwaitingAnswer(task: FakeTask): boolean {
+    return task.brief.includes('perguntar') && task.reads > 3 && !task.answer;
+}
+
+function taskView(id: string, task: FakeTask, action: string): Record<string, unknown> {
     if (action === 'pause_task') return { id, status: 'paused', statusLabel: 'pausada', progress: null };
     if (action === 'cancel_task') return { id, status: 'canceled', statusLabel: 'cancelada', progress: null };
+    if (action === 'resume_task')
+        return { id, status: 'queued', statusLabel: 'na fila', progress: null, pauseReason: null, question: null };
     task.reads += 1;
     const running = (step: number): Record<string, unknown> => ({
         id,
@@ -578,6 +601,15 @@ function taskView(id: string, task: { brief: string; reads: number }, action: st
     if (task.brief.includes('lenta')) return running(1);
     if (task.reads === 1) return { id, status: 'queued', statusLabel: 'na fila', progress: null };
     if (task.reads <= 3) return running(task.reads - 1);
+    if (isAwaitingAnswer(task))
+        return {
+            id,
+            status: 'paused',
+            statusLabel: 'esperando resposta',
+            progress: null,
+            pauseReason: 'awaiting_answer',
+            question: TASK_QUESTION
+        };
     if (task.brief.includes('falhar'))
         return { id, status: 'failed', statusLabel: 'falhou', progress: null, failureReason: 'Sem dados de vendas.' };
     return {

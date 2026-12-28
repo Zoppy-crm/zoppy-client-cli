@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FakeOptions, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { FakeOptions, FakeZoppyApi, startFakeZoppyApi, TASK_QUESTION } from './support/fake-zoppy-api.js';
 import { CliRun, cliEnv, loginThroughBrowser, runCli, runCliInterrupted } from './support/run-cli.js';
 
 const lastJsonLine = (stderr: string): { error: { message: string; exitCode: number; details?: unknown } } =>
@@ -93,6 +93,23 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         expect(run.code).toBe(130);
         expect(Date.now() - started).toBeLessThan(10_000);
         expect(lastJsonLine(run.stderr).error.message).toContain(`zoppy tasks cancel ${id}`);
+    });
+
+    it('W11 tarefa que pergunta: question no stdout, só JSON no erro com o comando, e a resposta chega em answer', async () => {
+        await start();
+        const id: string = await startTask('perguntar o público');
+
+        const asked: CliRun = await runCli(['tasks', 'get', id, '--watch', '--interval', '1', '--quiet', '--json'], env);
+        const answered: CliRun = await runCli(['tasks', 'resume', id, '--answer', 'Novos'], env);
+        const finished: CliRun = await runCli(['tasks', 'get', id, '--watch', '--interval', '1'], env);
+
+        expect(asked.code).toBe(1);
+        expect(JSON.parse(asked.stdout).data.task).toMatchObject({ pauseReason: 'awaiting_answer', question: TASK_QUESTION });
+        expect(asked.stderr.trim().split('\n')).toHaveLength(1);
+        expect(lastJsonLine(asked.stderr).error.message).toContain(`zoppy tasks resume ${id} --answer "<sua resposta>"`);
+        expect(answered.code).toBe(0);
+        expect(api.calls.find((call) => call.name === 'resume_task')?.args).toEqual({ taskId: id, answer: 'Novos' });
+        expect(finished.code).toBe(0);
     });
 
     it('W4 posição e flag com valores diferentes saem com 2; --interval abaixo de 1 também', async () => {

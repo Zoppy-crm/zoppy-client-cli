@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
 import { CommandContext } from '../src/commands/context.js';
-import { followPoll, FollowDeps, operationFailure, pollNow } from '../src/commands/follow.js';
+import { followPoll, FollowDeps, operationFailure, pollNow, taskFailure, TaskView } from '../src/commands/follow.js';
 import { runToolCommand } from '../src/commands/tools.js';
-import { CliError } from '../src/output/exit-codes.js';
+import { CliError, ExitCode } from '../src/output/exit-codes.js';
 
 const tool = (name: string): ToolManifestItem => ({
     name,
@@ -72,18 +72,32 @@ describe('Ctrl+C depois que a leitura respondeu, enquanto a CLI ainda grava a em
 });
 
 describe('espera de uma operação que não termina', () => {
-    it.each<[string, Follow]>([
-        ['de uma tool assíncrona', (ctx: CommandContext, deps: FollowDeps): ReturnType<Follow> => followPoll(ctx, processing, deps)],
-        ['do próprio poll', (ctx: CommandContext, deps: FollowDeps): ReturnType<Follow> => pollNow(ctx, poll.arguments, deps)]
-    ])('F4 a partir %s, para no limite de 30 consultas com exit 7 e a diretiva para repetir depois', async (_origin, follow) => {
+    let stderr: string;
+
+    beforeEach(() => {
+        stderr = '';
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stderr += String(chunk)), true));
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const run = async (follow: Follow, failingCall?: number): Promise<{ error: CliError; calls: number; pauses: number }> => {
         let calls = 0;
+        let pauses = 0;
+        const callTool = async (): Promise<ToolCallResult> => {
+            calls += 1;
+            if (calls === failingCall) throw new CliError('Falha simulada', ExitCode.Transient);
+            return stillProcessing;
+        };
         const ctx = {
-            output: { json: true, quiet: true },
-            mcp: { callTool: async () => ((calls += 1), stillProcessing) },
+            output: { json: true, quiet: false },
+            mcp: { callTool },
             manifest: { activeCompany: async () => undefined, observeCompany: async () => undefined }
         } as unknown as CommandContext;
         const deps: FollowDeps = {
-            sleep: async () => undefined,
+            sleep: async () => void (pauses += 1),
             interruption: () => ({
                 stopped: false,
                 signal: new Promise<void>(() => undefined),
@@ -91,12 +105,79 @@ describe('espera de uma operação que não termina', () => {
                 dispose: () => undefined
             })
         };
-
         const error = (await follow(ctx, deps).catch((e: unknown) => e)) as CliError;
+        return { error, calls, pauses };
+    };
+
+    const fromTool: Follow = (ctx: CommandContext, deps: FollowDeps): ReturnType<Follow> => followPoll(ctx, processing, deps);
+    const fromPoll: Follow = (ctx: CommandContext, deps: FollowDeps): ReturnType<Follow> => pollNow(ctx, poll.arguments, deps);
+
+    it.each<[string, Follow, number]>([
+        ['de uma tool assíncrona', fromTool, 30],
+        ['do próprio poll', fromPoll, 29]
+    ])(
+        'F4 a partir %s, para no limite de 30 consultas com exit 7 e a diretiva para repetir depois',
+        async (_origin, follow, expectedPauses) => {
+            const { error, calls, pauses } = await run(follow);
+
+            expect(error.exitCode).toBe(7);
+            expect(error.details).toEqual({ poll });
+            expect(calls).toBe(30);
+            expect(pauses).toBe(expectedPauses);
+        }
+    );
+
+    it.each([
+        ['na penúltima consulta avisa que tenta de novo', 29, 1],
+        ['na última consulta não promete outra tentativa', 30, 0]
+    ])('F7 falha temporária %s', async (_case, failingCall, notices) => {
+        const { error, calls } = await run(fromPoll, failingCall);
 
         expect(error.exitCode).toBe(7);
-        expect(error.details).toEqual({ poll });
         expect(calls).toBe(30);
+        expect(stderr.split('tentando de novo')).toHaveLength(notices + 1);
+    });
+});
+
+describe('tarefa pausada', () => {
+    const paused: TaskView = { id: 'task-1', status: 'paused', statusLabel: 'pausada' };
+    const asking = (question: TaskView['question']): TaskView => ({ ...paused, statusLabel: 'esperando resposta', question });
+
+    it('F8 com pergunta e opções: mostra as duas e o comando para responder', () => {
+        const error = taskFailure(asking({ text: 'Qual público usar?', options: ['VIP', 'Novos'] }));
+
+        expect(error?.exitCode).toBe(1);
+        expect(error?.message.split('\n')).toEqual([
+            'A tarefa espera a sua resposta: "Qual público usar?"',
+            'Opções:',
+            '- "VIP"',
+            '- "Novos"',
+            'Responda com: zoppy tasks resume task-1 --answer "<sua resposta>"'
+        ]);
+        expect(error?.details).toEqual({ taskId: 'task-1', status: 'paused' });
+    });
+
+    it('F9 pergunta sem opções: não mostra a lista', () => {
+        expect(taskFailure(asking({ text: 'Qual o prazo?', options: [] }))?.message.split('\n')).toEqual([
+            'A tarefa espera a sua resposta: "Qual o prazo?"',
+            'Responda com: zoppy tasks resume task-1 --answer "<sua resposta>"'
+        ]);
+    });
+
+    it('F10 caractere de controle na pergunta ou na opção sai escapado, sem agir no terminal', () => {
+        const message = taskFailure(asking({ text: 'Qual?\n\u001b[2J', options: ['A\rB'] }))?.message;
+
+        expect(message).toContain('"Qual?\\n\\u001b[2J"');
+        expect(message).toContain('- "A\\rB"');
+        expect(message).not.toContain('\r');
+        expect(message).not.toContain('\u001b');
+    });
+
+    it.each([
+        ['servidor antigo, sem question', paused],
+        ['pausa sem pergunta', { ...paused, question: null }]
+    ])('F11 %s: continua sugerindo só o resume', (_case, task) => {
+        expect(taskFailure(task)?.message).toBe('A tarefa parou com status "pausada". Retome com: zoppy tasks resume task-1');
     });
 });
 

@@ -1,8 +1,14 @@
-import { ConfirmationRequiredError, InvalidToolResultError, ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
+import {
+    ConfirmationRequiredError,
+    InvalidToolResultError,
+    isConfirmedEffect,
+    ToolCallResult,
+    ToolManifestItem
+} from '../api/mcp-client.js';
 import { ActiveCompany } from '../manifest/manifest-service.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
-import { asksBeforeRunning, ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
+import { ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
 import { pendingWrite, uncertainWrite } from './pending.js';
 
@@ -43,7 +49,7 @@ export async function invokeTool(
 }
 
 async function serverAsks(ctx: CommandContext, tool: ToolManifestItem, yes: boolean): Promise<boolean> {
-    if (yes || !asksBeforeRunning(tool)) return false;
+    if (yes || !isConfirmedEffect(tool.effect)) return false;
     return ctx.manifest.confirmsRemotely(tool.name);
 }
 

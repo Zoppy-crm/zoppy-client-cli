@@ -239,7 +239,7 @@ describe('invokeTool', () => {
         expect(state.calls).toEqual([undefined]);
     });
 
-    it('I17 fora de TTY, quando o servidor não confirma a tool, sai com 4 mantendo a mensagem local sem chamar a api', async () => {
+    it('I17 fora de TTY, quando o servidor não confirma sempre a tool, sai com 4 mantendo a mensagem local sem chamar a ferramenta', async () => {
         const { ctx, state } = fakeContext([ok], false);
         const nonTty: ConfirmIo = { interactive: false, ask: async () => 's' };
 
@@ -251,6 +251,28 @@ describe('invokeTool', () => {
         expect(error.message).toBe('Ação irreversível: purge_draft_export. Repita com --yes para confirmar.');
         expect(error.details).toBeUndefined();
         expect(state.calls).toEqual([]);
+    });
+
+    it.each<[string, ToolManifestItem['effect']]>([
+        ['efeito desconhecido', 'destructive' as ToolManifestItem['effect']],
+        ['sem effect', undefined as unknown as ToolManifestItem['effect']]
+    ])('I18 %s não dispensa a confirmação local mesmo quando o catálogo responderia true', async (_case, effect) => {
+        const nonTty = fakeContext([ok], true);
+        const tty = fakeContext([ok], true);
+        const io = terminal('n');
+        const target = tool('unknown_action', effect);
+
+        const outside = (await invokeTool(nonTty.ctx, target, {}, false, { interactive: false, ask: async () => 's' }).catch(
+            (e: unknown) => e
+        )) as CliError;
+        const inside = (await invokeTool(tty.ctx, target, {}, false, io).catch((e: unknown) => e)) as CliError;
+
+        expect(outside.exitCode).toBe(4);
+        expect(outside.details).toBeUndefined();
+        expect(nonTty.state.calls).toEqual([]);
+        expect(inside.exitCode).toBe(4);
+        expect(io.questions).toHaveLength(1);
+        expect(tty.state.calls).toEqual([]);
     });
 });
 

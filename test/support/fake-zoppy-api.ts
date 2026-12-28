@@ -526,6 +526,13 @@ function answerWork(
         const task = work.tasks.get(String(args.taskId));
         if (!task) return send(404, { title: 'Erro', message: 'Tarefa não encontrada.', errorType: 'NOT_FOUND', statusCode: 404 });
         if (name === 'get_task' && task.brief.includes('travada') && task.reads >= 1) return void (work.hanging += 1);
+        if (name === 'resume_task' && isAwaitingAnswer(task) && !args.answer)
+            return send(422, {
+                title: 'Erro',
+                message: 'A tarefa espera uma resposta.',
+                errorType: 'COPILOT_TASK_ANSWER_REJECTED',
+                statusCode: 422
+            });
         if (name === 'resume_task') task.answer = args.answer as string | undefined;
         return reply({ task: taskView(String(args.taskId), task, name) });
     }
@@ -575,6 +582,10 @@ function answerWork(
     });
 }
 
+function isAwaitingAnswer(task: FakeTask): boolean {
+    return task.brief.includes('perguntar') && task.reads > 3 && !task.answer;
+}
+
 function taskView(id: string, task: FakeTask, action: string): Record<string, unknown> {
     if (action === 'pause_task') return { id, status: 'paused', statusLabel: 'pausada', progress: null };
     if (action === 'cancel_task') return { id, status: 'canceled', statusLabel: 'cancelada', progress: null };
@@ -590,7 +601,7 @@ function taskView(id: string, task: FakeTask, action: string): Record<string, un
     if (task.brief.includes('lenta')) return running(1);
     if (task.reads === 1) return { id, status: 'queued', statusLabel: 'na fila', progress: null };
     if (task.reads <= 3) return running(task.reads - 1);
-    if (task.brief.includes('perguntar') && !task.answer)
+    if (isAwaitingAnswer(task))
         return {
             id,
             status: 'paused',

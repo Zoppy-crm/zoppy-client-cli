@@ -157,6 +157,15 @@ describe('tarefa pausada', () => {
         expect(error?.details).toEqual({ taskId: 'task-1', status: 'paused' });
     });
 
+    it('F10 controle de 8 bits e quebra de linha Unicode, que o JSON deixa passar, também saem escapados', () => {
+        const message = taskFailure(asking({ text: 'Qual?\u009b2J\u0085fim', options: ['\u009d0;x\u009c\u007f', 'A\u2028B'] }))?.message;
+
+        expect(message).toContain('"Qual?\\u009b2J\\u0085fim"');
+        expect(message).toContain('- "\\u009d0;x\\u009c\\u007f"');
+        expect(message).toContain('- "A\\u2028B"');
+        expect(message).not.toMatch(/[\u007f-\u009f\u2028\u2029]/);
+    });
+
     it('F9 pergunta sem opções: não mostra a lista', () => {
         expect(taskFailure(asking({ text: 'Qual o prazo?', options: [] }))?.message.split('\n')).toEqual([
             'A tarefa espera a sua resposta: "Qual o prazo?"',

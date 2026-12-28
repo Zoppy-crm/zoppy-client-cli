@@ -13,6 +13,7 @@ import { ToolManifestItem } from './api/mcp-client.js';
 import { ENVIRONMENTS } from './config/environments.js';
 import { CLI_VERSION } from './config/version.js';
 import { CliError, ExitCode } from './output/exit-codes.js';
+import { toTerminalJson } from './output/json.js';
 import { resolveJsonMode } from './output/output.js';
 import { redactErrorDetails, redactText } from './output/redact.js';
 
@@ -195,7 +196,7 @@ function reportError(error: unknown, options: GlobalOptions): number {
     const message: string = redactText(cliError.message);
     if (resolveJsonMode(options.json)) {
         process.stderr.write(
-            `${JSON.stringify({ error: { message, exitCode: cliError.exitCode, details: redactErrorDetails(cliError.details) } })}\n`
+            `${toTerminalJson({ error: { message, exitCode: cliError.exitCode, details: redactErrorDetails(cliError.details) } })}\n`
         );
     } else {
         process.stderr.write(`Erro: ${message}\n`);

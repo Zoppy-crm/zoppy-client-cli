@@ -108,7 +108,7 @@ describe('zoppy: tarefas, poll, upload de planilha e saída para agentes (sem TT
         expect(JSON.parse(asked.stdout).data.task).toMatchObject({ pauseReason: 'awaiting_answer', question: TASK_QUESTION });
         expect(asked.stderr.trim().split('\n')).toHaveLength(1);
         expect(lastJsonLine(asked.stderr).error.message).toContain(`zoppy tasks resume ${id} --answer "<sua resposta>"`);
-        expect(unanswered.code).not.toBe(0);
+        expect(unanswered.code).toBe(2);
         expect(unanswered.stderr).toContain('A tarefa espera uma resposta.');
         expect(answered.code).toBe(0);
         expect(api.calls.filter((call) => call.name === 'resume_task').at(-1)?.args).toEqual({ taskId: id, answer: 'Novos' });

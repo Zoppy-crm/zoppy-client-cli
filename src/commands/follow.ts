@@ -1,6 +1,7 @@
 import { InvalidArgumentError, Option } from 'commander';
 import { PollDirective, ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
+import { toTerminalJson } from '../output/json.js';
 import { printProgress } from '../output/output.js';
 import { terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
@@ -18,7 +19,6 @@ const SUCCESS_STATUSES: ReadonlySet<string> = new Set(['completed', 'created']);
 const MAX_TRANSIENT_FAILURES = 3;
 const MAX_POLL_ROUNDS = 30;
 const POLL_PAUSE_MS = 1_000;
-const CONTROLS_JSON_KEEPS = /[\u007f-\u009f\u2028\u2029]/g;
 
 export interface TaskQuestion {
     text: string;
@@ -145,19 +145,12 @@ export function taskFailure(task: TaskView): CliError | undefined {
 }
 
 function questionMessage(taskId: string, question: TaskQuestion): string {
-    const options: string[] = question.options.map((option: string) => `- ${quoted(option)}`);
+    const options: string[] = question.options.map((option: string) => `- ${toTerminalJson(option)}`);
     return [
-        `A tarefa espera a sua resposta: ${quoted(question.text)}`,
+        `A tarefa espera a sua resposta: ${toTerminalJson(question.text)}`,
         ...(options.length > 0 ? ['Opções:', ...options] : []),
         `Responda com: zoppy tasks resume ${taskId} --answer "<sua resposta>"`
     ].join('\n');
-}
-
-function quoted(text: string): string {
-    return JSON.stringify(text).replace(
-        CONTROLS_JSON_KEEPS,
-        (control: string) => `\\u${control.charCodeAt(0).toString(16).padStart(4, '0')}`
-    );
 }
 
 function stoppedWatching(taskId: string): CliError {

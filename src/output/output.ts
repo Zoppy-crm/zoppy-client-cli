@@ -1,3 +1,4 @@
+import { toTerminalJson } from './json.js';
 import { redactText } from './redact.js';
 
 export interface OutputOptions {
@@ -26,7 +27,7 @@ export function printData(
 ): void {
     const fields: string[] | undefined = options.fields;
     const shown: unknown = fields ? projectFields(data, fields) : data;
-    const text: string = options.json ? JSON.stringify(shown, null, 2) : fields ? renderValue(shown) : render(data);
+    const text: string = options.json ? toTerminalJson(shown, 2) : fields ? renderValue(shown) : render(data);
     streams.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
@@ -85,5 +86,5 @@ export function renderTable(rows: Array<Record<string, string>>, columns: Array<
 
 export function renderValue(data: unknown): string {
     if (typeof data === 'string') return data;
-    return JSON.stringify(data, null, 2);
+    return toTerminalJson(data, 2);
 }

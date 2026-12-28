@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { mcpServerUrl } from '../config/environments.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
+import { toTerminalJson } from '../output/json.js';
 import { printData } from '../output/output.js';
 import { CommandContext } from './context.js';
 
@@ -119,7 +120,7 @@ function checkUrl(url: string): void {
 }
 
 function setJsonEntry(current: string | undefined, file: string, container: string, entry: Record<string, unknown>): string {
-    const snippet: string = JSON.stringify({ [container]: { [SERVER_NAME]: entry } }, null, 2);
+    const snippet: string = toTerminalJson({ [container]: { [SERVER_NAME]: entry } }, 2);
     let root: unknown = {};
     if (current !== undefined && current.trim() !== '') {
         try {

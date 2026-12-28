@@ -31,6 +31,7 @@ export interface FakeOptions {
     ticketMaxBytes?: number;
     slowTools?: string[];
     hangingTools?: string[];
+    toolsWithoutData?: string[];
     persona?: 'ADMIN' | 'GLOBAL';
     mapping?: 'READY' | 'FAILED' | 'ANALYZING';
     job?: JobOutcome;
@@ -391,6 +392,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
             }
             if (name === 'list_my_companies') return send(200, { data: { data: COMPANIES, total: COMPANIES.length }, activeCompany });
             if (options.hangingTools?.includes(name)) return void (work.hanging += 1);
+            if (options.toolsWithoutData?.includes(name)) return send(200, { activeCompany });
             if (options.slowTools?.includes(name)) return send(200, { data: STILL_WRITING, activeCompany });
             if (name === 'assume_company') {
                 const company = COMPANIES.find((item) => item.id === args.companyId);

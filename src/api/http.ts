@@ -1,5 +1,6 @@
 import { userAgent } from '../config/version.js';
 import { CliError, ExitCode, exitCodeForStatus } from '../output/exit-codes.js';
+import { toTerminalJson } from '../output/json.js';
 import { redactHeaders, redactUrl, redactValue, rememberReceivedCredentials, rememberSentCredentials } from '../output/redact.js';
 
 export interface HttpResponse {
@@ -98,9 +99,9 @@ function extractProblems(details: unknown): string[] {
 function traceRequest(method: string, url: string, headers: Record<string, string>, options: RequestOptions): void {
     if (!trace) return;
     trace(`-> ${method} ${redactUrl(url)}`);
-    trace(`   headers: ${JSON.stringify(redactHeaders(headers))}`);
-    if (options.json !== undefined) trace(`   body: ${JSON.stringify(redactValue(options.json))}`);
-    if (options.form !== undefined) trace(`   body: ${JSON.stringify(redactValue(options.form))}`);
+    trace(`   headers: ${toTerminalJson(redactHeaders(headers))}`);
+    if (options.json !== undefined) trace(`   body: ${toTerminalJson(redactValue(options.json))}`);
+    if (options.form !== undefined) trace(`   body: ${toTerminalJson(redactValue(options.form))}`);
     if (options.multipart !== undefined) trace(`   body: multipart ${describeMultipart(options.multipart)}`);
 }
 
@@ -108,7 +109,7 @@ function traceResponse(response: HttpResponse, elapsedMs: number): void {
     if (!trace) return;
     trace(`<- ${response.status} em ${elapsedMs} ms`);
     if (response.body === undefined) return;
-    const text: string = JSON.stringify(redactValue(response.body));
+    const text: string = toTerminalJson(redactValue(response.body));
     trace(`   body: ${text.length > TRACE_BODY_LIMIT ? `${text.slice(0, TRACE_BODY_LIMIT)}... (${text.length} caracteres)` : text}`);
 }
 

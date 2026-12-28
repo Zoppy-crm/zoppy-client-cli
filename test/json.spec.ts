@@ -1,12 +1,17 @@
-import { createServer, Server } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolManifestItem } from '../src/api/mcp-client.js';
 import { configureHttpTrace, request } from '../src/api/http.js';
 import { CommandContext } from '../src/commands/context.js';
 import { schemaCommand } from '../src/commands/tools.js';
 import { printData, renderValue } from '../src/output/output.js';
 import { run } from '../src/program.js';
+import { FakeTool, FakeZoppyApi, startFakeZoppyApi } from './support/fake-zoppy-api.js';
+import { cliEnv, loginThroughBrowser } from './support/run-cli.js';
 
 const UNSAFE = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 
@@ -33,11 +38,20 @@ const printed = (data: unknown, options: { json: boolean; fields?: string[] }): 
 describe('JSON impresso com texto do servidor', () => {
     let server: Server | undefined;
 
-    afterEach(() => {
+    const closeServer = async (): Promise<void> => {
+        const open: Server | undefined = server;
+        server = undefined;
+        if (!open) return;
+        await new Promise<void>((resolve: () => void) => {
+            open.close(() => resolve());
+            open.closeAllConnections();
+        });
+    };
+
+    afterEach(async () => {
         vi.restoreAllMocks();
         configureHttpTrace(undefined);
-        server?.close();
-        server = undefined;
+        await closeServer();
     });
 
     it.each([
@@ -94,14 +108,18 @@ describe('JSON impresso com texto do servidor', () => {
 
         const code: number = await run(['node', 'zoppy', 'agent', 'setup', HOSTILE, '--json']);
 
-        const line: string = text.trim().split('\n').pop() as string;
         expect(code).toBe(2);
-        expect(line).not.toMatch(UNSAFE);
-        expect(JSON.parse(line).error.message).toContain(HOSTILE);
+        expect(text.trimEnd().split('\n')).toHaveLength(1);
+        expect(text).not.toMatch(UNSAFE);
+        expect(JSON.parse(text).error.message).toContain(HOSTILE);
     });
 
-    it('J6 --verbose: corpo enviado e recebido saem escapados', async () => {
-        server = createServer((_request, response) => response.end(JSON.stringify({ nome: HOSTILE })));
+    it('J6 --verbose: corpo enviado e recebido saem escapados, e o servidor recebe o corpo sem escape', async () => {
+        const received: Buffer[] = [];
+        server = createServer((incoming: IncomingMessage, reply: ServerResponse) => {
+            incoming.on('data', (chunk: Buffer) => received.push(chunk));
+            incoming.on('end', () => reply.end(JSON.stringify({ nome: HOSTILE })));
+        });
         await new Promise<void>((resolve: () => void) => server?.listen(0, '127.0.0.1', resolve));
         const lines: string[] = [];
         configureHttpTrace((line: string) => lines.push(line));
@@ -109,7 +127,62 @@ describe('JSON impresso com texto do servidor', () => {
         const response = await request(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { json: { busca: HOSTILE } });
 
         expect(response.body).toEqual({ nome: HOSTILE });
+        expect(Buffer.concat(received).toString('utf8')).toBe(JSON.stringify({ busca: HOSTILE }));
         expect(lines.filter((line: string) => line.includes(escapeOf(0x9b)))).toHaveLength(2);
         expect(lines.join('\n')).not.toMatch(UNSAFE);
+    });
+});
+
+describe('valor sem representação JSON, pela CLI', () => {
+    const TOOL_WITHOUT_SCHEMA = 'sem_schema';
+    const TOOL_WITHOUT_DATA = 'list';
+    const terminal: boolean = process.stdout.isTTY;
+    let api: FakeZoppyApi;
+    let dir: string;
+
+    const runInTerminal = async (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
+        let stdout = '';
+        let stderr = '';
+        process.stdout.isTTY = true;
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stdout += String(chunk)), true));
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stderr += String(chunk)), true));
+        const code: number = await run(['node', 'zoppy', ...args]);
+        return { code, stdout, stderr };
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'zoppy-cli-json-'));
+        api = await startFakeZoppyApi({ toolsWithoutData: [TOOL_WITHOUT_DATA] });
+        api.addTool({
+            name: TOOL_WITHOUT_SCHEMA,
+            domain: 'testes',
+            cliPath: 'tests.sem-schema',
+            effect: 'read',
+            description: 'Sem schema.'
+        } as FakeTool);
+        const env: NodeJS.ProcessEnv = cliEnv(dir, api);
+        Object.entries(env).forEach(([name, value]: [string, string | undefined]) => vi.stubEnv(name, value));
+        await loginThroughBrowser(env);
+    });
+
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+        process.stdout.isTTY = terminal;
+        await api.close();
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    it.each([
+        [
+            'schema de tool sem inputSchema, legível',
+            ['schema', TOOL_WITHOUT_SCHEMA],
+            'sem_schema (read) · tests.sem-schema\nSem schema.\n\nnull\n'
+        ],
+        ['resposta sem data, legível', ['call', TOOL_WITHOUT_DATA], 'null\n'],
+        ['resposta sem data, legível com --fields', ['call', TOOL_WITHOUT_DATA, '--fields', 'nome'], 'null\n'],
+        ['resposta sem data, com --json e --fields', ['call', TOOL_WITHOUT_DATA, '--json', '--fields', 'nome'], 'null\n']
+    ])('J7 %s: sai null, com código 0', async (_case: string, args: string[], stdout: string) => {
+        expect(await runInTerminal(args)).toEqual({ code: 0, stdout, stderr: '' });
     });
 });

@@ -176,7 +176,7 @@ describe('tarefa pausada', () => {
         ]);
     });
 
-    it('F10 caractere de controle na pergunta ou na opção sai escapado, sem agir no terminal', () => {
+    it('F12 caractere de controle na pergunta ou na opção sai escapado, sem agir no terminal', () => {
         const message = taskFailure(asking({ text: 'Qual?\n\u001b[2J', options: ['A\rB'] }))?.message;
 
         expect(message).toContain('"Qual?\\n\\u001b[2J"');

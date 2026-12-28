@@ -8,6 +8,7 @@ import { Session, SessionStore, StoreData } from '../src/auth/session-store.js';
 import { ConfirmIo } from '../src/commands/confirm.js';
 import { CommandContext } from '../src/commands/context.js';
 import { invokeTool } from '../src/commands/invoke.js';
+import { runToolCommand } from '../src/commands/tools.js';
 import { ManifestCache } from '../src/manifest/manifest-cache.js';
 import { ManifestService } from '../src/manifest/manifest-service.js';
 import { CliError } from '../src/output/exit-codes.js';
@@ -446,48 +447,209 @@ describe('invokeTool', () => {
         });
     });
 
-    it('I24 assume_company com API antiga esquece a empresa antes da chamada mas faz uma única pergunta quando ninguém trocou de empresa', async () => {
-        const assume = tool('assume_company', 'live');
+    it('I24 assume_company: com API antiga pergunta duas vezes (esquece antes do envio); com alwaysConfirms true pergunta uma só', async () => {
+        const oldAssume = tool('assume_company', 'live');
+        const newAssume: ToolManifestItem = { ...oldAssume, alwaysConfirms: true };
         const assumed: ToolCallResult = { data: { id: 'c-2' }, activeCompany: { id: 'c-2', name: 'Loja B' } };
-        await withRealManifest([assume], [challenge('conf-1'), assumed], async ({ ctx, manifest, calls }) => {
+
+        await withRealManifest([oldAssume], [challenge('conf-1'), assumed], async ({ ctx, manifest, calls }) => {
+            const io = terminal('s', 's');
+
+            const result = await invokeTool(ctx, oldAssume, { companyId: 'c-2' }, false, io);
+
+            expect(result).toEqual(assumed);
+            expect(io.questions).toHaveLength(2);
+            expect(io.questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+            expect(io.questions[1]).not.toContain('Empresa ativa:');
+            expect(calls).toEqual([undefined, 'conf-1']);
+            expect(await manifest.activeCompany()).toEqual({ id: 'c-2', name: 'Loja B' });
+        });
+
+        await withRealManifest([newAssume], [challenge('conf-2'), assumed], async ({ ctx, manifest, calls }) => {
             const io = terminal('s', 'n');
 
-            const result = await invokeTool(ctx, assume, { companyId: 'c-2' }, false, io);
+            const result = await invokeTool(ctx, newAssume, { companyId: 'c-2' }, false, io);
 
             expect(result).toEqual(assumed);
             expect(io.questions).toHaveLength(1);
-            expect(io.questions[0]).toContain('Empresa ativa: Loja A (c-1)');
-            expect(calls).toEqual([undefined, 'conf-1']);
+            expect(io.questions[0]).toContain('Editar o modelo em uso "Boas-vindas".');
+            expect(io.questions[0]).not.toContain('Empresa ativa:');
+            expect(calls).toEqual([undefined, 'conf-2']);
             expect(await manifest.activeCompany()).toEqual({ id: 'c-2', name: 'Loja B' });
         });
     });
 
-    it('I26 assume_company com API antiga e empresa trocada durante a pergunta local faz segunda pergunta mostrando a empresa nova e o não impede o POST confirmado', async () => {
+    it('I26 assume_company com API antiga: recusa na segunda pergunta sai com 4 sem enviar o POST confirmado e deixa a empresa esquecida', async () => {
         const assume = tool('assume_company', 'live');
         const assumed: ToolCallResult = { data: { id: 'c-3' }, activeCompany: { id: 'c-3', name: 'Loja C' } };
         await withRealManifest([assume], [challenge('conf-1'), assumed], async ({ ctx, manifest, calls }) => {
+            const io = terminal('s', 'n');
+
+            const error = (await invokeTool(ctx, assume, { companyId: 'c-3' }, false, io).catch((e: unknown) => e)) as CliError;
+
+            expect(error.exitCode).toBe(4);
+            expect(io.questions).toHaveLength(2);
+            expect(io.questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+            expect(io.questions[1]).not.toContain('Empresa ativa:');
+            expect(calls).toEqual([undefined]);
+            expect(await manifest.activeCompany()).toBeUndefined();
+        });
+    });
+
+    it('I28 assume_company com API antiga: empresa B gravada entre a leitura e forgetCurrent não reaproveita o sim local e pergunta de novo', async () => {
+        const assume = tool('assume_company', 'live');
+        const assumed: ToolCallResult = { data: { id: 'c-3' }, activeCompany: { id: 'c-3', name: 'Loja C' } };
+        await withRealManifest([assume], [challenge('conf-1'), assumed], async ({ ctx, manifest, calls }) => {
+            const forgetCurrent: () => Promise<void> = manifest.forgetCurrent.bind(manifest);
+            manifest.forgetCurrent = async (): Promise<void> => {
+                await manifest.observeCompany({ id: 'c-2', name: 'Loja B' });
+                await forgetCurrent();
+            };
+            const io = terminal('s', 'n');
+
+            const error = (await invokeTool(ctx, assume, { companyId: 'c-3' }, false, io).catch((e: unknown) => e)) as CliError;
+
+            expect(error.exitCode).toBe(4);
+            expect(io.questions).toHaveLength(2);
+            expect(io.questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+            expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+            expect(io.questions[1]).not.toContain('Empresa ativa:');
+            expect(calls).toEqual([undefined]);
+            expect(await manifest.activeCompany()).toBeUndefined();
+        });
+    });
+
+    it('I29 empresa conhecida na pergunta local que vira desconhecida antes do desafio não reaproveita o sim local e pergunta de novo', async () => {
+        const sensitive = tool('accept_opportunity', 'irreversible');
+        await withRealManifest([sensitive], [challenge('conf-1'), ok], async ({ ctx, manifest, calls }) => {
             const questions: string[] = [];
             const io: ConfirmIo = {
                 interactive: true,
                 ask: async (question: string): Promise<string> => {
                     questions.push(question);
                     if (questions.length === 1) {
-                        await manifest.observeCompany({ id: 'c-2', name: 'Loja B' });
+                        await manifest.forgetCurrent();
                         return 's';
                     }
                     return 'n';
                 }
             };
 
-            const error = (await invokeTool(ctx, assume, { companyId: 'c-3' }, false, io).catch((e: unknown) => e)) as CliError;
+            const error = (await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io).catch((e: unknown) => e)) as CliError;
 
             expect(error.exitCode).toBe(4);
             expect(questions).toHaveLength(2);
             expect(questions[0]).toContain('Empresa ativa: Loja A (c-1)');
             expect(questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
-            expect(questions[1]).toContain('Empresa ativa: Loja B (c-2)');
+            expect(questions[1]).not.toContain('Empresa ativa:');
             expect(calls).toEqual([undefined]);
-            expect(await manifest.activeCompany()).toBeUndefined();
+        });
+    });
+
+    it('I30 empresa null na pergunta local e depois do desafio reaproveita o sim local em uma única pergunta', async () => {
+        const sensitive = tool('accept_opportunity', 'irreversible');
+        const withoutCompany: ToolCallResult = { data: { ok: true }, activeCompany: null };
+        await withRealManifest([sensitive], [challenge('conf-1'), withoutCompany], async ({ ctx, manifest, calls }) => {
+            await manifest.observeCompany(null);
+            const io = terminal('s', 'n');
+
+            const result = await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io);
+
+            expect(result).toEqual(withoutCompany);
+            expect(io.questions).toHaveLength(1);
+            expect(io.questions[0]).toContain('Empresa ativa: nenhuma');
+            expect(calls).toEqual([undefined, 'conf-1']);
+        });
+    });
+
+    it.each<[string, ToolManifestItem['effect']]>([
+        ['accept_opportunity', 'irreversible'],
+        ['assume_company', 'live']
+    ])(
+        'I31 empresa nova gravada durante o primeiro POST (%s) faz segunda pergunta mostrando a empresa nova e o não impede o POST confirmado',
+        async (name, effect) => {
+            const target = tool(name, effect);
+            await withRealManifest([target], [challenge('conf-1'), ok], async ({ ctx, manifest, calls }) => {
+                const callTool = ctx.mcp.callTool.bind(ctx.mcp);
+                ctx.mcp.callTool = async (
+                    toolName: string,
+                    args: Record<string, unknown>,
+                    confirmationId?: string,
+                    signal?: AbortSignal
+                ): Promise<ToolCallResult> => {
+                    if (confirmationId === undefined) await manifest.observeCompany({ id: 'c-2', name: 'Loja B' });
+                    return callTool(toolName, args, confirmationId, signal);
+                };
+                const io = terminal('s', 'n');
+
+                const error = (await invokeTool(ctx, target, {}, false, io).catch((e: unknown) => e)) as CliError;
+
+                expect(error.exitCode).toBe(4);
+                expect(io.questions).toHaveLength(2);
+                expect(io.questions[0]).toContain('Empresa ativa: Loja A (c-1)');
+                expect(io.questions[1]).toContain('Editar o modelo em uso "Boas-vindas".');
+                expect(io.questions[1]).toContain('Empresa ativa: Loja B (c-2)');
+                expect(calls).toEqual([undefined]);
+                expect(await manifest.activeCompany()).toEqual({ id: 'c-2', name: 'Loja B' });
+            });
+        }
+    );
+
+    it('I32 consentimento local seguido de pergunta de tarefa no mesmo fluxo ainda exige resposta própria da tarefa', async () => {
+        const sensitive = tool('accept_opportunity', 'irreversible');
+        const getTask = tool('get_task', 'read');
+        const pausedTask: ToolCallResult = {
+            data: {
+                task: {
+                    id: 'task-1',
+                    status: 'paused',
+                    statusLabel: 'esperando resposta',
+                    question: { text: 'Qual público usar?', options: ['VIP', 'Novos'] }
+                }
+            },
+            activeCompany: { id: 'c-1', name: 'Loja A' }
+        };
+        const called: Array<{ name: string; confirmationId?: string }> = [];
+        await withRealManifest([sensitive, getTask], [challenge('conf-1'), ok, pausedTask], async ({ ctx }) => {
+            const callTool = ctx.mcp.callTool.bind(ctx.mcp);
+            ctx.mcp.callTool = async (
+                name: string,
+                args: Record<string, unknown>,
+                confirmationId?: string,
+                signal?: AbortSignal
+            ): Promise<ToolCallResult> => {
+                called.push({ name, confirmationId });
+                return callTool(name, args, confirmationId, signal);
+            };
+            const io = terminal('s');
+            let stdout = '';
+            const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => {
+                stdout += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+                return true;
+            });
+            try {
+                const confirmed = await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io);
+                const taskError = (await runToolCommand(ctx, getTask, { taskId: 'task-1' }, false, {
+                    watch: true,
+                    interval: 1
+                }).catch((e: unknown) => e)) as CliError;
+
+                expect(confirmed).toEqual(ok);
+                expect(io.questions).toHaveLength(1);
+                expect(taskError.exitCode).toBe(1);
+                expect(taskError.message).toContain('A tarefa espera a sua resposta: "Qual público usar?"');
+                expect(taskError.message).toContain('zoppy tasks resume task-1 --answer "<sua resposta>"');
+                expect(JSON.parse(stdout)).toEqual(pausedTask);
+                expect(called).toEqual([
+                    { name: 'accept_opportunity', confirmationId: undefined },
+                    { name: 'accept_opportunity', confirmationId: 'conf-1' },
+                    { name: 'get_task', confirmationId: undefined }
+                ]);
+            } finally {
+                outSpy.mockRestore();
+            }
         });
     });
 

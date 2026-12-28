@@ -30,8 +30,6 @@ export async function invokeTool(
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
     const local: LocalConsent = await confirmLocally(ctx, tool, yes, io);
-    const beforeForget: ActiveCompany | null | undefined =
-        local.confirmed && tool.name === ASSUME_COMPANY ? await ctx.manifest.activeCompany() : undefined;
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -39,8 +37,7 @@ export async function invokeTool(
         if (!(error instanceof ConfirmationRequiredError)) throw error;
         required = error;
     }
-    const afterCall: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
-    const company: ActiveCompany | null | undefined = afterCall !== undefined ? afterCall : beforeForget;
+    const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
     if (yes) printProgress(`Confirmado com --yes: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else if (coversCompany(local, company)) printProgress(`Confirmado: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else await confirmChallenge(tool, required.challenge, io, company);

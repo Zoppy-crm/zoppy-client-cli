@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { failFromResponse, HttpResponse, request } from '../api/http.js';
+import { failFromResponse, HttpResponse, isFilledText, recordOf, request } from '../api/http.js';
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
@@ -8,6 +8,7 @@ import { CommandContext } from './context.js';
 import { terminalIo } from './confirm.js';
 import { defaultFollowDeps, FollowDeps, interrupted, Interruption, stoppedWithResult } from './follow.js';
 import { invokeTool } from './invoke.js';
+import { uncertainWrite } from './pending.js';
 import { printResult, stopIfPending } from './tools.js';
 
 const REQUEST_UPLOAD_URL = 'request_upload_url';
@@ -42,9 +43,8 @@ export async function importsUploadCommand(ctx: CommandContext, path: string, de
         timeoutMs: UPLOAD_TIMEOUT_MS
     });
     if (response.status < 200 || response.status >= 300) failFromResponse(response, 'Falha ao enviar a planilha');
-    const draftId: unknown = (response.body as { draftId?: unknown } | null)?.draftId;
-    if (typeof draftId !== 'string')
-        throw new CliError('O servidor não devolveu o ID do rascunho da importação.', ExitCode.Generic, response.body);
+    const { draftId }: Record<string, unknown> = recordOf(response.body);
+    if (!isFilledText(draftId)) throw uncertainWrite('envio da planilha');
 
     const mappingTool: ToolManifestItem | undefined = await ctx.manifest.lookup(
         (tool: ToolManifestItem) => tool.name === GET_IMPORT_MAPPING

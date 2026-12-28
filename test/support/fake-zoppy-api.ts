@@ -44,6 +44,7 @@ export interface ReplacedAnswer {
     path: string;
     body: string;
     onlyConfirmed?: boolean;
+    spendsRefreshToken?: boolean;
 }
 
 export interface FakeZoppyApi {
@@ -251,6 +252,9 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
         };
     };
 
+    const spendRefreshToken = (token: string): void =>
+        void grants.find((grant: Grant) => grant.refreshTokens.has(token))?.refreshTokens.set(token, true);
+
     const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
         const url = new URL(req.url ?? '/', base);
         const body = await readBody(req);
@@ -261,6 +265,7 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
 
         if (replacement?.path === url.pathname && (!replacement.onlyConfirmed || body.includes('"confirmationId"'))) {
             replacedAnswers += 1;
+            if (replacement.spendsRefreshToken) spendRefreshToken(new URLSearchParams(body).get('refresh_token') ?? '');
             res.writeHead(200);
             return void res.end(replacement.body);
         }

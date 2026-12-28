@@ -183,6 +183,7 @@ describe('valor sem representação JSON, pela CLI', () => {
         ],
         ['resposta sem data, legível', ['call', TOOL_WITHOUT_DATA], 'null\n', ''],
         ['resposta sem data, legível com --fields', ['call', TOOL_WITHOUT_DATA, '--fields', 'nome'], 'null\n', MISSING_FIELD],
+        ['resposta sem data, em comando do catálogo com --fields', ['resources', 'list', '--fields', 'nome'], 'null\n', MISSING_FIELD],
         ['resposta sem data, com --json e --fields', ['call', TOOL_WITHOUT_DATA, '--json', '--fields', 'nome'], 'null\n', MISSING_FIELD]
     ])('J7 %s: sai null, com código 0', async (_case: string, args: string[], stdout: string, stderr: string) => {
         expect(await runInTerminal(args)).toEqual({ code: 0, stdout, stderr });
@@ -194,5 +195,9 @@ describe('valor sem representação JSON, pela CLI', () => {
 
         expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
         expect(JSON.parse(stdout)).toEqual({ echo: { nome: 'VIP' } });
+    });
+
+    it('J9 comando que não é chamada de tool: campo de --fields que não existe não gera aviso', async () => {
+        expect(await runInTerminal(['whoami', '--json', '--fields', 'nome'])).toEqual({ code: 0, stdout: '{}\n', stderr: '' });
     });
 });

@@ -55,7 +55,7 @@ async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () =>
         if (!switching || !pendingWrite(tool, result)) await ctx.manifest.observeCompany(result.activeCompany ?? null);
         return result;
     } catch (error) {
-        if (error instanceof InvalidToolResultError && tool.effect !== 'read') throw uncertainWrite(tool);
+        if (error instanceof InvalidToolResultError && tool.effect !== 'read') throw uncertainWrite(tool.name);
         if (error instanceof CliError && (error.details as { errorType?: unknown } | undefined)?.errorType === TOOL_NOT_FOUND) {
             await ctx.manifest.invalidate();
         }

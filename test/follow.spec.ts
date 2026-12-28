@@ -273,3 +273,82 @@ describe('resposta que só parece uma operação', () => {
         expect(operationFailure({ data: { status: 'FAILED', requestId }, activeCompany: null })).toBeUndefined();
     });
 });
+
+describe('diretiva poll vinda da resposta', () => {
+    const catalog: ToolManifestItem[] = [
+        tool('get_report'),
+        ...(['draft', 'live', 'irreversible'] as const).map((effect) => ({ ...tool(`tool_${effect}`), effect })),
+        { name: 'sem_effect' } as ToolManifestItem
+    ];
+    const directive = (name: unknown, args: unknown = { id: '1' }): ToolCallResult =>
+        ({ data: { status: 'PROCESSING' }, activeCompany: null, poll: { tool: name, arguments: args } }) as ToolCallResult;
+
+    const follow = async (
+        first: ToolCallResult,
+        answers: ToolCallResult[],
+        lookup: () => ToolManifestItem[] = () => catalog
+    ): Promise<{ outcome: unknown; called: string[] }> => {
+        const called: string[] = [];
+        const ctx = {
+            output: { json: true, quiet: true },
+            mcp: { callTool: async (name: string) => (called.push(name), answers.shift()) },
+            manifest: {
+                activeCompany: async () => undefined,
+                observeCompany: async () => undefined,
+                lookup: async (match: (item: ToolManifestItem) => boolean) => lookup().find(match)
+            }
+        } as unknown as CommandContext;
+        const deps: FollowDeps = {
+            sleep: async () => undefined,
+            interruption: () => ({
+                stopped: false,
+                signal: new Promise<void>(() => undefined),
+                abort: new AbortController().signal,
+                dispose: () => undefined
+            })
+        };
+        const outcome: unknown = await followPoll(ctx, first, deps).catch((error: unknown) => error);
+        return { outcome, called };
+    };
+
+    const unavailable = (): ToolManifestItem[] => {
+        throw new CliError('Falha simulada', ExitCode.Transient);
+    };
+
+    it.each<[string, ToolCallResult, (() => ToolManifestItem[])?]>([
+        ['tool draft', directive('tool_draft')],
+        ['tool live', directive('tool_live')],
+        ['tool irreversible', directive('tool_irreversible')],
+        ['tool sem effect no catálogo', directive('sem_effect')],
+        ['tool fora do catálogo', directive('desconhecida')],
+        ['catálogo que não pôde ser lido', directive('get_report'), unavailable],
+        ['nome que não é texto', directive(7)],
+        ['poll sem arguments', directive('poll', null)]
+    ])('F16 %s: não é chamada e sai com 8', async (_case, first, lookup) => {
+        const { outcome, called } = await follow(first, [finished], lookup);
+
+        expect(outcome).toMatchObject({ exitCode: 8, message: expect.stringContaining('Confira o estado atual antes de repetir') });
+        expect(called).toEqual([]);
+    });
+
+    it('F17 tool que o catálogo diz ser read: é seguida até o resultado', async () => {
+        const { outcome, called } = await follow(directive('get_report'), [finished]);
+
+        expect(outcome).toEqual({ result: finished, stopped: false });
+        expect(called).toEqual(['get_report']);
+    });
+
+    it('F18 diretiva que passa a apontar para uma alteração no meio da espera: para com 8 sem chamá-la', async () => {
+        const { outcome, called } = await follow(processing, [directive('tool_draft'), finished]);
+
+        expect(outcome).toMatchObject({ exitCode: 8 });
+        expect(called).toEqual(['poll']);
+    });
+
+    it('F19 poll é seguida sem consultar o catálogo', async () => {
+        const { outcome, called } = await follow(processing, [finished], unavailable);
+
+        expect(outcome).toEqual({ result: finished, stopped: false });
+        expect(called).toEqual(['poll']);
+    });
+});

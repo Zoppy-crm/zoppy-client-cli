@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { CliRun, cliEnv, loginThroughBrowser, runCli } from './support/run-cli.j
 
 const TOKEN = '/api/oauth/token';
 const CATALOG = '/api/mcp/tools';
+const UPLOAD = '/api/mcp/imports/upload';
 const HTML = '<html><body>Manutenção</body></html>';
 const TECHNICAL_ERROR = /undefined|is not a function|Cannot read|Invalid time|Invalid URL/;
 
@@ -27,13 +28,16 @@ const INCOMPLETE_TOKENS: Array<[string, string]> = [
     ['sem access_token', '{"refresh_token":"r-novo","expires_in":900}'],
     ['access_token vazio', '{"access_token":"","refresh_token":"r-novo","expires_in":900}'],
     ['sem refresh_token', '{"access_token":"a-novo","expires_in":900}'],
-    ['sem expires_in', '{"access_token":"a-novo","refresh_token":"r-novo"}']
+    ['sem expires_in', '{"access_token":"a-novo","refresh_token":"r-novo"}'],
+    ['scope em número', '{"access_token":"a-novo","refresh_token":"r-novo","expires_in":900,"scope":7}'],
+    ['scope em lista', '{"access_token":"a-novo","refresh_token":"r-novo","expires_in":900,"scope":["mcp:operate"]}']
 ];
 
 const BROKEN_ENVELOPES: Array<[string, string]> = [
     ...NO_OBJECT,
     ['sem activeCompany', '{"data":{"ok":true}}'],
-    ['activeCompany em texto', '{"data":{"ok":true},"activeCompany":"Loja"}']
+    ['activeCompany em texto', '{"data":{"ok":true},"activeCompany":"Loja"}'],
+    ['activeCompany em lista', '{"data":{"ok":true},"activeCompany":[]}']
 ];
 
 describe('resposta 200 fora do contrato', () => {
@@ -70,6 +74,19 @@ describe('resposta 200 fora do contrato', () => {
         expectProtocolError(refused, 7);
         expect(lastErrorOf(refused).message).toContain('a sessão guardada não mudou');
         expect(later.code).toBe(0);
+    });
+
+    it('RC1 renovação inválida depois de a API gastar o refresh token: o comando seguinte pede login', async () => {
+        api.expireAccessTokens();
+        api.replaceAnswer({ path: TOKEN, body: '{}', spendsRefreshToken: true });
+        const refused = await runCli(['whoami'], env);
+        api.replaceAnswer(undefined);
+
+        const later = await runCli(['whoami'], env);
+
+        expectProtocolError(refused, 7);
+        expectProtocolError(later, 3);
+        expect(lastErrorOf(later).message).toContain('Rode "zoppy login"');
     });
 
     it.each(INCOMPLETE_TOKENS)('RC2 login com %s: sai com 7 e a sessão anterior continua valendo', async (_case, body) => {
@@ -125,14 +142,16 @@ describe('resposta 200 fora do contrato', () => {
     });
 
     it('RC7 alteração que nem saiu porque a renovação veio incompleta: sai com 7, não com 8', async () => {
+        await runCli(['whoami'], env);
         await runCli(['tools', 'list'], env);
         api.expireAccessTokens();
         api.replaceAnswer({ path: TOKEN, body: '{}' });
 
-        const run = await runCli(['call', 'create_segment'], env);
+        const run = await runCli(['call', 'create_segment', '--verbose'], env);
 
         expectProtocolError(run, 7);
-        expect(api.calls).toEqual([]);
+        expect(run.stderr.match(/^-> .*$/gm)).toEqual([`-> POST ${api.url}${callPath('create_segment')}`, `-> POST ${api.url}${TOKEN}`]);
+        expect(api.calls.map((call) => call.name)).toEqual(['whoami']);
     });
 
     it.each([
@@ -140,6 +159,10 @@ describe('resposta 200 fora do contrato', () => {
         ['item que não é objeto', '[null]'],
         ['item sem name', '[{"cliPath":"resources.list"}]']
     ])('RC8 catálogo com %s: sai com 7 e não fica guardado', async (_case, body) => {
+        const saved = (): Promise<string> => readFile(join(dir, 'cache', 'manifest-custom.json'), 'utf8');
+        await runCli(['whoami'], env);
+        const valid = await runCli(['tools', 'list'], env);
+        const before = await saved();
         api.replaceAnswer({ path: CATALOG, body });
         const refused = await runCli(['tools', 'list', '--refresh'], env);
         api.replaceAnswer(undefined);
@@ -147,7 +170,9 @@ describe('resposta 200 fora do contrato', () => {
         const later = await runCli(['tools', 'list'], env);
 
         expectProtocolError(refused, 7);
-        expect(JSON.parse(later.stdout).length).toBeGreaterThan(0);
+        expect(await saved()).toBe(before);
+        expect(later).toEqual(valid);
+        expect(api.manifestReads()).toBe(1);
     });
 
     it.each([
@@ -185,5 +210,44 @@ describe('resposta 200 fora do contrato', () => {
         expectProtocolError(run, 7);
         expect(run.stderr.match(/tentando de novo/g)).toHaveLength(3);
         expect(api.replacedAnswers()).toBe(4);
+    });
+
+    it.each([...NO_OBJECT, ['draftId vazio', '{"draftId":""}'], ['draftId em número', '{"draftId":7}']])(
+        'RC11 envio da planilha com %s: sai com 8, manda conferir e não reenvia',
+        async (_case, body) => {
+            const sheet = join(dir, 'clientes.csv');
+            await writeFile(sheet, 'nome\nAna\n');
+            api.replaceAnswer({ path: UPLOAD, body });
+
+            const run = await runCli(['imports', 'upload', sheet], env);
+
+            expectProtocolError(run, 8);
+            expect(lastErrorOf(run).message).toContain('Confira o estado atual antes de repetir');
+            expect(lastErrorOf(run)).not.toHaveProperty('details');
+            expect([api.replacedAnswers(), api.calls.map((call) => call.name)]).toEqual([1, ['request_upload_url']]);
+        }
+    );
+
+    it('RC12 diretiva poll que aponta para tool que altera: sai com 8 e a tool não é chamada', async () => {
+        const poll = { tool: 'create_segment', arguments: { name: 'VIP' } };
+        api.replaceAnswer({
+            path: callPath('generate_campaign'),
+            body: JSON.stringify({ data: { status: 'PROCESSING' }, activeCompany: null, poll })
+        });
+
+        const run = await runCli(['call', 'generate_campaign'], env);
+
+        expectProtocolError(run, 8);
+        expect(api.calls).toEqual([]);
+    });
+
+    it('RC13 catálogo sem effect, como na API anterior a esse campo: a diretiva poll é seguida até o resultado', async () => {
+        api.replaceAnswer({ path: CATALOG, body: '[{"name":"generate_campaign"},{"name":"poll"}]' });
+
+        const run = await runCli(['call', 'generate_campaign', '--yes'], env);
+
+        expect(run.code).toBe(0);
+        expect(JSON.parse(run.stdout).data.status).toBe('READY');
+        expect(api.calls.map((call) => call.name)).toEqual(['generate_campaign', 'poll', 'poll', 'poll']);
     });
 });

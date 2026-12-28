@@ -124,7 +124,8 @@ function isManifestItem(item: unknown): item is ToolManifestItem {
 }
 
 function toolResultOf(name: string, body: unknown): ToolCallResult {
-    if (typeof recordOf(body).activeCompany !== 'object') throw new InvalidToolResultError(name);
+    const { activeCompany }: Record<string, unknown> = recordOf(body);
+    if (typeof activeCompany !== 'object' || Array.isArray(activeCompany)) throw new InvalidToolResultError(name);
     return body as ToolCallResult;
 }
 

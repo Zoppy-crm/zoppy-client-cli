@@ -340,6 +340,30 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         expect(lastErrorOf(run).message).not.toMatch(/^error:/);
     });
 
+    it.each<[string, string[], string | undefined, string]>([
+        [
+            'só com --arg',
+            ['constructor=x', 'prototype=y', 'nome=__proto__'],
+            undefined,
+            '{"constructor":"x","prototype":"y","nome":"__proto__"}'
+        ],
+        ['com caminho', ['constructor.prototype.x=1'], undefined, '{"constructor":{"prototype":{"x":1}}}'],
+        [
+            'somado ao --input',
+            ['constructor.prototype.x=1', 'filtro.nome=__proto__', 'limite=5'],
+            '{"constructor":{"a":1},"filtro":{"cidade":"Recife"},"limite":3}',
+            '{"constructor":{"a":1,"prototype":{"x":1}},"filtro":{"cidade":"Recife","nome":"__proto__"},"limite":5}'
+        ]
+    ])('A2 constructor, prototype e valor __proto__ chegam à tool, %s', async (_case, pairs, input, expected) => {
+        await loginThroughBrowser(env);
+        const args: string[] = pairs.flatMap((pair: string) => ['--arg', pair]);
+
+        const run = await runCli(['call', 'create_segment', ...(input ? ['--input', '-'] : []), ...args], env, input);
+
+        expect(run.code).toBe(0);
+        expect(api.calls.map((call) => [call.name, JSON.stringify(call.args)])).toEqual([['create_segment', expected]]);
+    });
+
     it.each(['Authorization: Bearer exemplo-secreto', '{"ticket":"exemplo-secreto"}', 'exemplo-secreto'])(
         'E43 argumento inválido não volta no erro: %s',
         async (pair: string) => {

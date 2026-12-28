@@ -1,4 +1,4 @@
-import { failFromResponse, HttpResponse, recordOf, request } from '../api/http.js';
+import { failFromResponse, HttpResponse, isFilledText, recordOf, request } from '../api/http.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 
 export const CLIENT_NAME = 'zoppy-cli';
@@ -62,14 +62,11 @@ async function tokenRequest(tokenEndpoint: string, form: Record<string, string>)
 }
 
 function tokensOf(body: unknown): TokenResponse {
-    const { access_token, refresh_token, expires_in }: Record<string, unknown> = recordOf(body);
-    if (isFilledText(access_token) && isFilledText(refresh_token) && typeof expires_in === 'number') return body as TokenResponse;
+    const { access_token, refresh_token, expires_in, scope }: Record<string, unknown> = recordOf(body);
+    const hasTokens: boolean = isFilledText(access_token) && isFilledText(refresh_token) && typeof expires_in === 'number';
+    if (hasTokens && (scope === undefined || typeof scope === 'string')) return body as TokenResponse;
     throw new CliError(
         'O servidor de login respondeu sem os dados da sessão; a sessão guardada não mudou. Tente de novo em instantes.',
         ExitCode.Transient
     );
-}
-
-function isFilledText(value: unknown): boolean {
-    return typeof value === 'string' && value.length > 0;
 }

@@ -71,6 +71,10 @@ export function recordOf(body: unknown): Record<string, unknown> {
     return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
 }
 
+export function isFilledText(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0;
+}
+
 export function failFromResponse(response: HttpResponse, fallback: string): never {
     throw new CliError(
         errorMessage(response.body) ?? `${fallback} (HTTP ${response.status})`,

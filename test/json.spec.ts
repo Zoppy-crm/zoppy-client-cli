@@ -136,8 +136,9 @@ describe('JSON impresso com texto do servidor', () => {
 describe('valor sem representação JSON, pela CLI', () => {
     const TOOL_WITHOUT_SCHEMA = 'sem_schema';
     const TOOL_WITHOUT_DATA = 'list';
+    const MISSING_FIELD = 'Aviso: a resposta veio sem dados; não há o que mostrar de --fields (nome).\n';
     const terminal: boolean = process.stdout.isTTY;
-    let api: FakeZoppyApi;
+    let api: FakeZoppyApi | undefined;
     let dir: string;
 
     const runInTerminal = async (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
@@ -169,7 +170,7 @@ describe('valor sem representação JSON, pela CLI', () => {
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
         process.stdout.isTTY = terminal;
-        await api.close();
+        await api?.close();
         await rm(dir, { recursive: true, force: true });
     });
 
@@ -177,12 +178,26 @@ describe('valor sem representação JSON, pela CLI', () => {
         [
             'schema de tool sem inputSchema, legível',
             ['schema', TOOL_WITHOUT_SCHEMA],
-            'sem_schema (read) · tests.sem-schema\nSem schema.\n\nnull\n'
+            'sem_schema (read) · tests.sem-schema\nSem schema.\n\nnull\n',
+            ''
         ],
-        ['resposta sem data, legível', ['call', TOOL_WITHOUT_DATA], 'null\n'],
-        ['resposta sem data, legível com --fields', ['call', TOOL_WITHOUT_DATA, '--fields', 'nome'], 'null\n'],
-        ['resposta sem data, com --json e --fields', ['call', TOOL_WITHOUT_DATA, '--json', '--fields', 'nome'], 'null\n']
-    ])('J7 %s: sai null, com código 0', async (_case: string, args: string[], stdout: string) => {
-        expect(await runInTerminal(args)).toEqual({ code: 0, stdout, stderr: '' });
+        ['resposta sem data, legível', ['call', TOOL_WITHOUT_DATA], 'null\n', ''],
+        ['resposta sem data, legível com --fields', ['call', TOOL_WITHOUT_DATA, '--fields', 'nome'], 'null\n', MISSING_FIELD],
+        ['resposta sem data, em comando do catálogo com --fields', ['resources', 'list', '--fields', 'nome'], 'null\n', MISSING_FIELD],
+        ['resposta sem data, com --json e --fields', ['call', TOOL_WITHOUT_DATA, '--json', '--fields', 'nome'], 'null\n', MISSING_FIELD]
+    ])('J7 %s: sai null, com código 0', async (_case: string, args: string[], stdout: string, stderr: string) => {
+        expect(await runInTerminal(args)).toEqual({ code: 0, stdout, stderr });
+    });
+
+    it('J8 resposta com data e --fields: nenhum aviso', async () => {
+        const args: string[] = ['call', 'create_segment', '--arg', 'nome=VIP', '--json', '--fields', 'echo.nome'];
+        const { code, stdout, stderr } = await runInTerminal(args);
+
+        expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+        expect(JSON.parse(stdout)).toEqual({ echo: { nome: 'VIP' } });
+    });
+
+    it('J9 comando que não é chamada de tool: campo de --fields que não existe não gera aviso', async () => {
+        expect(await runInTerminal(['whoami', '--json', '--fields', 'nome'])).toEqual({ code: 0, stdout: '{}\n', stderr: '' });
     });
 });

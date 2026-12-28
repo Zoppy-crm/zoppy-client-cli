@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
 import { CommandContext } from '../src/commands/context.js';
-import { followPoll, FollowDeps, operationFailure, pollNow, taskFailure, TaskView } from '../src/commands/follow.js';
+import { followPoll, FollowDeps, operationFailure, pollNow, taskFailure, TaskView, watchTask } from '../src/commands/follow.js';
 import { runToolCommand } from '../src/commands/tools.js';
 import { CliError, ExitCode } from '../src/output/exit-codes.js';
 
@@ -139,6 +139,77 @@ describe('espera de uma operação que não termina', () => {
     });
 });
 
+describe('--watch com resposta 200 sem a tarefa', () => {
+    const NOTICE = 'Falha temporária ao ler a tarefa (A resposta veio sem a tarefa.); tentando de novo.';
+    const withoutTask = { data: {}, activeCompany: null } as ToolCallResult;
+    const networkFailure = new CliError('Falha simulada', ExitCode.Transient);
+    let stderr: string;
+
+    beforeEach(() => {
+        stderr = '';
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stderr += String(chunk)), true));
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const watch = async (answers: unknown[]): Promise<{ outcome: unknown; calls: number }> => {
+        let calls = 0;
+        const callTool = async (): Promise<unknown> => {
+            if (calls === answers.length) throw new CliError('Passou do limite de leituras', ExitCode.Generic);
+            const answer: unknown = answers[calls++];
+            if (answer instanceof Error) throw answer;
+            return answer;
+        };
+        const ctx = {
+            output: { json: true, quiet: false },
+            mcp: { callTool },
+            manifest: { activeCompany: async () => undefined, observeCompany: async () => undefined }
+        } as unknown as CommandContext;
+        const deps: FollowDeps = {
+            sleep: async () => undefined,
+            interruption: () => ({
+                stopped: false,
+                signal: new Promise<void>(() => undefined),
+                abort: new AbortController().signal,
+                dispose: () => undefined
+            })
+        };
+        const outcome: unknown = await watchTask(ctx, tool('get_task'), { taskId: 'task-1' }, 1, deps).catch((error: unknown) => error);
+        return { outcome, calls };
+    };
+
+    it.each<[string, unknown]>([
+        ['data vazio', withoutTask],
+        ['sem data', { activeCompany: null }],
+        ['task nula', { data: { task: null }, activeCompany: null }],
+        ['task sem status', { data: { task: { id: 'task-1' } }, activeCompany: null }],
+        ['página HTML', '<html></html>']
+    ])('F13 %s: avisa 3 vezes e para na quarta leitura com exit 7', async (_case, answer) => {
+        const { outcome, calls } = await watch(Array.from({ length: 10 }, () => answer));
+
+        expect(outcome).toMatchObject({ message: 'A resposta veio sem a tarefa.', exitCode: 7 });
+        expect(calls).toBe(4);
+        expect(stderr.trimEnd().split('\n')).toEqual([NOTICE, NOTICE, NOTICE]);
+    });
+
+    it('F14 uma leitura boa zera a conta, e a tarefa segue até terminar', async () => {
+        const threeWithoutTask: unknown[] = [withoutTask, withoutTask, withoutTask];
+        const { outcome, calls } = await watch([...threeWithoutTask, task('running'), ...threeWithoutTask, task('completed')]);
+
+        expect(outcome).toMatchObject({ task: { id: 'task-1', status: 'completed' }, stopped: false });
+        expect(calls).toBe(8);
+    });
+
+    it('F15 falha de rede e resposta sem a tarefa somam na mesma conta', async () => {
+        const { outcome, calls } = await watch([networkFailure, withoutTask, networkFailure, withoutTask, task('completed')]);
+
+        expect(outcome).toMatchObject({ exitCode: 7 });
+        expect(calls).toBe(4);
+    });
+});
+
 describe('tarefa pausada', () => {
     const paused: TaskView = { id: 'task-1', status: 'paused', statusLabel: 'pausada' };
     const asking = (question: TaskView['question']): TaskView => ({ ...paused, statusLabel: 'esperando resposta', question });
@@ -200,5 +271,84 @@ describe('resposta que só parece uma operação', () => {
 
     it.each([undefined, ''])('F6 FAILED sem requestId (%j) não vira falha de operação', (requestId) => {
         expect(operationFailure({ data: { status: 'FAILED', requestId }, activeCompany: null })).toBeUndefined();
+    });
+});
+
+describe('diretiva poll vinda da resposta', () => {
+    const catalog: ToolManifestItem[] = [
+        tool('get_report'),
+        ...(['draft', 'live', 'irreversible'] as const).map((effect) => ({ ...tool(`tool_${effect}`), effect })),
+        { name: 'sem_effect' } as ToolManifestItem
+    ];
+    const directive = (name: unknown, args: unknown = { id: '1' }): ToolCallResult =>
+        ({ data: { status: 'PROCESSING' }, activeCompany: null, poll: { tool: name, arguments: args } }) as ToolCallResult;
+
+    const follow = async (
+        first: ToolCallResult,
+        answers: ToolCallResult[],
+        lookup: () => ToolManifestItem[] = () => catalog
+    ): Promise<{ outcome: unknown; called: string[] }> => {
+        const called: string[] = [];
+        const ctx = {
+            output: { json: true, quiet: true },
+            mcp: { callTool: async (name: string) => (called.push(name), answers.shift()) },
+            manifest: {
+                activeCompany: async () => undefined,
+                observeCompany: async () => undefined,
+                lookup: async (match: (item: ToolManifestItem) => boolean) => lookup().find(match)
+            }
+        } as unknown as CommandContext;
+        const deps: FollowDeps = {
+            sleep: async () => undefined,
+            interruption: () => ({
+                stopped: false,
+                signal: new Promise<void>(() => undefined),
+                abort: new AbortController().signal,
+                dispose: () => undefined
+            })
+        };
+        const outcome: unknown = await followPoll(ctx, first, deps).catch((error: unknown) => error);
+        return { outcome, called };
+    };
+
+    const unavailable = (): ToolManifestItem[] => {
+        throw new CliError('Falha simulada', ExitCode.Transient);
+    };
+
+    it.each<[string, ToolCallResult, (() => ToolManifestItem[])?]>([
+        ['tool draft', directive('tool_draft')],
+        ['tool live', directive('tool_live')],
+        ['tool irreversible', directive('tool_irreversible')],
+        ['tool sem effect no catálogo', directive('sem_effect')],
+        ['tool fora do catálogo', directive('desconhecida')],
+        ['catálogo que não pôde ser lido', directive('get_report'), unavailable],
+        ['nome que não é texto', directive(7)],
+        ['poll sem arguments', directive('poll', null)]
+    ])('F16 %s: não é chamada e sai com 8', async (_case, first, lookup) => {
+        const { outcome, called } = await follow(first, [finished], lookup);
+
+        expect(outcome).toMatchObject({ exitCode: 8, message: expect.stringContaining('Confira o estado atual antes de repetir') });
+        expect(called).toEqual([]);
+    });
+
+    it('F17 tool que o catálogo diz ser read: é seguida até o resultado', async () => {
+        const { outcome, called } = await follow(directive('get_report'), [finished]);
+
+        expect(outcome).toEqual({ result: finished, stopped: false });
+        expect(called).toEqual(['get_report']);
+    });
+
+    it('F18 diretiva que passa a apontar para uma alteração no meio da espera: para com 8 sem chamá-la', async () => {
+        const { outcome, called } = await follow(processing, [directive('tool_draft'), finished]);
+
+        expect(outcome).toMatchObject({ exitCode: 8 });
+        expect(called).toEqual(['poll']);
+    });
+
+    it('F19 poll é seguida sem consultar o catálogo', async () => {
+        const { outcome, called } = await follow(processing, [finished], unavailable);
+
+        expect(outcome).toEqual({ result: finished, stopped: false });
+        expect(called).toEqual(['poll']);
     });
 });

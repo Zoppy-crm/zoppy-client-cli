@@ -1,4 +1,5 @@
 import { InvalidArgumentError, Option } from 'commander';
+import { recordOf } from '../api/http.js';
 import { PollDirective, ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { toTerminalJson } from '../output/json.js';
@@ -38,6 +39,11 @@ interface AsyncOperation {
     status?: unknown;
     requestId?: unknown;
     reason?: unknown;
+}
+
+interface TaskReading {
+    result: ToolCallResult;
+    task: TaskView;
 }
 
 export interface FollowDeps {
@@ -109,8 +115,8 @@ export async function watchTask(
     let failures = 0;
     try {
         for (;;) {
-            const result: ToolCallResult | undefined = await invokeTool(ctx, tool, args, false, terminalIo(), interruption.abort).then(
-                (value: ToolCallResult) => ((failures = 0), value),
+            const reading: TaskReading | undefined = await readTask(ctx, tool, args, interruption.abort).then(
+                (value: TaskReading) => ((failures = 0), value),
                 (error: unknown) => {
                     if (interrupted(error, interruption)) throw stoppedWatching(String(args.taskId ?? ''));
                     if (!isTransient(error) || ++failures > MAX_TRANSIENT_FAILURES) throw error;
@@ -118,8 +124,8 @@ export async function watchTask(
                     return undefined;
                 }
             );
-            const task: TaskView | undefined = result ? taskOf(result) : undefined;
-            if (result && task) {
+            if (reading) {
+                const { result, task }: TaskReading = reading;
                 const line: string = progressLine(task);
                 if (line !== lastLine) printProgress(line, ctx.output);
                 lastLine = line;
@@ -131,6 +137,18 @@ export async function watchTask(
     } finally {
         interruption.dispose();
     }
+}
+
+async function readTask(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    args: Record<string, unknown>,
+    signal: AbortSignal
+): Promise<TaskReading> {
+    const result: ToolCallResult = await invokeTool(ctx, tool, args, false, terminalIo(), signal);
+    const task: TaskView | undefined = taskOf(result);
+    if (!task) throw new CliError('A resposta veio sem a tarefa.', ExitCode.Transient);
+    return { result, task };
 }
 
 export function taskFailure(task: TaskView): CliError | undefined {
@@ -183,6 +201,7 @@ export async function followPoll(
     deps: FollowDeps = defaultFollowDeps
 ): Promise<{ result: ToolCallResult; stopped: boolean }> {
     if (!first.poll) return { result: first, stopped: false };
+    await requireReadPoll(ctx, first.poll);
     return pollUntilDone(ctx, first.poll, true, deps);
 }
 
@@ -217,6 +236,7 @@ async function pollUntilDone(
                 );
                 const next: PollDirective | undefined = nextDirective(result, current);
                 if (!next) return { result, stopped: interruption.stopped };
+                await requireReadPoll(ctx, next);
                 current = next;
                 failures = 0;
             } catch (error) {
@@ -238,6 +258,23 @@ async function pauseBeforePoll(ctx: CommandContext, directive: PollDirective, in
     printProgress(`Aguardando o resultado (${String(directive.arguments.job ?? directive.tool)})...`, ctx.output);
     await deps.sleep(POLL_PAUSE_MS, interruption);
     if (interruption.stopped) throw stoppedPolling(directive);
+}
+
+async function requireReadPoll(ctx: CommandContext, directive: PollDirective): Promise<void> {
+    const { tool: name, arguments: args }: Record<string, unknown> = recordOf(directive);
+    if (typeof args === 'object' && args !== null && (name === POLL || (await isReadTool(ctx, name)))) return;
+    throw new CliError(
+        `A resposta pede para acompanhar com ${toTerminalJson(name)}, que a CLI não reconhece como consulta e por isso não chamou. O trabalho pode continuar no servidor. Confira o estado atual antes de repetir o comando.`,
+        ExitCode.Pending,
+        { poll: directive }
+    );
+}
+
+async function isReadTool(ctx: CommandContext, name: unknown): Promise<boolean> {
+    const tool: ToolManifestItem | undefined = await ctx.manifest
+        .lookup((item: ToolManifestItem) => item.name === name)
+        .catch(() => undefined);
+    return tool?.effect === 'read';
 }
 
 function pollTool(directive: PollDirective): ToolManifestItem {

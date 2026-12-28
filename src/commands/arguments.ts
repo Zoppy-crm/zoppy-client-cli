@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 
+const PROTOTYPE_KEY = '__proto__';
+
 export async function buildArguments(
     input: string | undefined,
     pairs: string[],
@@ -26,6 +28,7 @@ function splitPair(pair: string): [string, unknown] {
 
 function setPath(target: Record<string, unknown>, path: string, value: unknown): Record<string, unknown> {
     const keys: string[] = path.split('.');
+    if (keys.includes(PROTOTYPE_KEY)) throw new CliError(`--arg não aceita "${PROTOTYPE_KEY}" na chave.`, ExitCode.InvalidArgument);
     let node: Record<string, unknown> = target;
     keys.slice(0, -1).forEach((key: string) => {
         const next: unknown = node[key];

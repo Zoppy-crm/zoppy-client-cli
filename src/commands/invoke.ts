@@ -1,10 +1,10 @@
-import { ConfirmationRequiredError, ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
+import { ConfirmationRequiredError, InvalidToolResultError, ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { ActiveCompany } from '../manifest/manifest-service.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 import { printProgress } from '../output/output.js';
 import { asksBeforeRunning, ConfirmIo, confirmChallenge, confirmEffect, terminalIo } from './confirm.js';
 import { CommandContext } from './context.js';
-import { pendingWrite } from './pending.js';
+import { pendingWrite, uncertainWrite } from './pending.js';
 
 const TOOL_NOT_FOUND = 'MCP_TOOL_NOT_FOUND';
 
@@ -55,6 +55,7 @@ async function observed(ctx: CommandContext, tool: ToolManifestItem, call: () =>
         if (!switching || !pendingWrite(tool, result)) await ctx.manifest.observeCompany(result.activeCompany ?? null);
         return result;
     } catch (error) {
+        if (error instanceof InvalidToolResultError && tool.effect !== 'read') throw uncertainWrite(tool);
         if (error instanceof CliError && (error.details as { errorType?: unknown } | undefined)?.errorType === TOOL_NOT_FOUND) {
             await ctx.manifest.invalidate();
         }

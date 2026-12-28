@@ -1,4 +1,4 @@
-import { failFromResponse, HttpResponse, request } from '../api/http.js';
+import { failFromResponse, HttpResponse, recordOf, request } from '../api/http.js';
 import { EnvironmentTarget, stripTrailingSlash } from '../config/environments.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
 
@@ -22,7 +22,7 @@ export async function discover(target: EnvironmentTarget): Promise<DiscoveredSer
     const { apiUrl, resource } = await resolveResource(target);
     const response: HttpResponse = await request(`${apiUrl}/.well-known/oauth-authorization-server`);
     if (response.status !== 200) failFromResponse(response, 'Servidor de autorização não respondeu a descoberta');
-    const metadata: AuthorizationServerMetadata = response.body as AuthorizationServerMetadata;
+    const metadata: AuthorizationServerMetadata = recordOf(response.body) as unknown as AuthorizationServerMetadata;
     if (!metadata.code_challenge_methods_supported?.includes('S256')) {
         throw new CliError('O servidor de autorização não oferece PKCE S256.', ExitCode.Generic);
     }
@@ -34,10 +34,7 @@ async function resolveResource(target: EnvironmentTarget): Promise<{ apiUrl: str
     if (!target.resourceMetadataUrl) throw new CliError('Ambiente sem endereço de descoberta.', ExitCode.InvalidArgument);
     const response: HttpResponse = await request(target.resourceMetadataUrl);
     if (response.status !== 200) failFromResponse(response, 'O MCP do ambiente não respondeu a descoberta');
-    const body: { resource?: string; authorization_servers?: string[] } = response.body as {
-        resource?: string;
-        authorization_servers?: string[];
-    };
+    const body: { resource?: string; authorization_servers?: string[] } = recordOf(response.body);
     const authorizationServer: string | undefined = body.authorization_servers?.[0];
     if (!body.resource || !authorizationServer) throw new CliError('Metadados do recurso MCP incompletos.', ExitCode.Generic);
     return { apiUrl: stripTrailingSlash(authorizationServer), resource: body.resource };

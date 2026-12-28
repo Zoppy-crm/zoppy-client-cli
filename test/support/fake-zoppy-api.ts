@@ -40,6 +40,12 @@ export interface FakeOptions {
     revocationFailure?: string;
 }
 
+export interface ReplacedAnswer {
+    path: string;
+    body: string;
+    onlyConfirmed?: boolean;
+}
+
 export interface FakeZoppyApi {
     url: string;
     resource: string;
@@ -50,6 +56,8 @@ export interface FakeZoppyApi {
     staleConfirmations(): void;
     uploads: FakeUpload[];
     hangingCalls(): number;
+    replaceAnswer(answer: ReplacedAnswer | undefined): void;
+    replacedAnswers(): number;
     tokenRequests: Array<Record<string, string>>;
     revoked: string[];
     expireAccessTokens(): void;
@@ -221,6 +229,8 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
     let activeCompany: { id: string; name: string } | null = persona === 'GLOBAL' ? null : ACTIVE_COMPANY;
     let manifestReads = 0;
     let stale = false;
+    let replacement: ReplacedAnswer | undefined;
+    let replacedAnswers = 0;
     let challenges = 0;
     const pending = new Map<string, string>();
     const tokenRequests: Array<Record<string, string>> = [];
@@ -249,6 +259,11 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
             res.end(payload === undefined ? '' : JSON.stringify(payload));
         };
 
+        if (replacement?.path === url.pathname && (!replacement.onlyConfirmed || body.includes('"confirmationId"'))) {
+            replacedAnswers += 1;
+            res.writeHead(200);
+            return void res.end(replacement.body);
+        }
         if (url.pathname === '/.well-known/oauth-authorization-server') {
             return send(200, {
                 issuer: base,
@@ -436,6 +451,8 @@ export async function startFakeZoppyApi(options: FakeOptions = {}): Promise<Fake
         staleConfirmations: (): void => void (stale = true),
         uploads,
         hangingCalls: (): number => work.hanging,
+        replaceAnswer: (answer: ReplacedAnswer | undefined): void => void (replacement = answer),
+        replacedAnswers: (): number => replacedAnswers,
         expireAccessTokens: (): void => accessTokens.clear(),
         revokeAllGrants: (): void => grants.forEach((g: Grant) => (g.revoked = true)),
         grantRevoked: (): boolean => grants.some((g: Grant) => g.revoked),

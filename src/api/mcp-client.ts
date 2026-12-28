@@ -1,7 +1,7 @@
 import { SessionManager } from '../auth/session-manager.js';
 import { Session } from '../auth/session-store.js';
 import { CliError, ExitCode } from '../output/exit-codes.js';
-import { failFromResponse, HttpResponse, request } from './http.js';
+import { failFromResponse, HttpResponse, recordOf, request } from './http.js';
 
 export type ToolEffect = 'read' | 'draft' | 'live' | 'irreversible';
 
@@ -60,6 +60,13 @@ export class ConfirmationRequiredError extends CliError {
     }
 }
 
+export class InvalidToolResultError extends CliError {
+    public constructor(name: string) {
+        super(`A resposta de ${name} não veio no formato da API. Tente de novo em instantes.`, ExitCode.Transient);
+        this.name = 'InvalidToolResultError';
+    }
+}
+
 const TOOL_CALL_TIMEOUT_MS = 120_000;
 
 export class McpClient {
@@ -68,7 +75,7 @@ export class McpClient {
     public async listTools(): Promise<ToolManifestItem[]> {
         const response: HttpResponse = await this.authorized({ method: 'GET', path: '/api/mcp/tools' });
         if (response.status !== 200) failFromResponse(response, 'Falha ao ler o catálogo de tools');
-        return response.body as ToolManifestItem[];
+        return catalogOf(response.body);
     }
 
     public async callTool(
@@ -85,7 +92,7 @@ export class McpClient {
             if (challenge) throw new ConfirmationRequiredError(challenge, response.body);
         }
         if (response.status !== 200) failFromResponse(response, `Falha ao chamar ${name}`);
-        return response.body as ToolCallResult;
+        return toolResultOf(name, response.body);
     }
 
     private async authorized(call: ApiCall): Promise<HttpResponse> {
@@ -105,6 +112,20 @@ export class McpClient {
             signal: call.signal
         });
     }
+}
+
+function catalogOf(body: unknown): ToolManifestItem[] {
+    if (Array.isArray(body) && body.every(isManifestItem)) return body;
+    throw new CliError('O catálogo de tools não veio no formato da API. Tente de novo em instantes.', ExitCode.Transient);
+}
+
+function isManifestItem(item: unknown): item is ToolManifestItem {
+    return typeof recordOf(item).name === 'string';
+}
+
+function toolResultOf(name: string, body: unknown): ToolCallResult {
+    if (typeof recordOf(body).activeCompany !== 'object') throw new InvalidToolResultError(name);
+    return body as ToolCallResult;
 }
 
 function challengeOf(body: unknown): ConfirmationChallenge | undefined {

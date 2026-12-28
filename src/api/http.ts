@@ -67,6 +67,10 @@ export async function request(url: string, options: RequestOptions = {}): Promis
     }
 }
 
+export function recordOf(body: unknown): Record<string, unknown> {
+    return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+}
+
 export function failFromResponse(response: HttpResponse, fallback: string): never {
     throw new CliError(
         errorMessage(response.body) ?? `${fallback} (HTTP ${response.status})`,

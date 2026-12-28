@@ -1,7 +1,7 @@
 import { ToolCallResult, ToolManifestItem } from '../api/mcp-client.js';
 import { CliError } from '../output/exit-codes.js';
 import { toTerminalJson } from '../output/json.js';
-import { printData, renderTable, renderValue } from '../output/output.js';
+import { printData, printInfo, renderTable, renderValue } from '../output/output.js';
 import { buildArguments } from './arguments.js';
 import { CommandContext } from './context.js';
 import { followPoll, GET_TASK, operationFailure, POLL, pollNow, stoppedWithResult, taskFailure, watchTask } from './follow.js';
@@ -99,5 +99,9 @@ export function stopIfPending(ctx: CommandContext, tool: ToolManifestItem, resul
 }
 
 export function printResult(ctx: CommandContext, result: ToolCallResult): void {
-    printData(ctx.output.fields ? result.data : result, ctx.output, () => renderValue(result.data));
+    const fields: string[] | undefined = ctx.output.fields;
+    if (fields && result.data === undefined) {
+        printInfo(`Aviso: a resposta veio sem dados; não há o que mostrar de --fields (${fields.join(', ')}).`);
+    }
+    printData(fields ? result.data : result, ctx.output, () => renderValue(result.data));
 }

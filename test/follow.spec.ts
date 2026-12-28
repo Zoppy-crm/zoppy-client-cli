@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolCallResult, ToolManifestItem } from '../src/api/mcp-client.js';
 import { CommandContext } from '../src/commands/context.js';
-import { followPoll, FollowDeps, operationFailure, pollNow, taskFailure, TaskView } from '../src/commands/follow.js';
+import { followPoll, FollowDeps, operationFailure, pollNow, taskFailure, TaskView, watchTask } from '../src/commands/follow.js';
 import { runToolCommand } from '../src/commands/tools.js';
 import { CliError, ExitCode } from '../src/output/exit-codes.js';
 
@@ -136,6 +136,77 @@ describe('espera de uma operação que não termina', () => {
         expect(error.exitCode).toBe(7);
         expect(calls).toBe(30);
         expect(stderr.split('tentando de novo')).toHaveLength(notices + 1);
+    });
+});
+
+describe('--watch com resposta 200 sem a tarefa', () => {
+    const NOTICE = 'Falha temporária ao ler a tarefa (A resposta veio sem a tarefa.); tentando de novo.';
+    const withoutTask = { data: {}, activeCompany: null } as ToolCallResult;
+    const networkFailure = new CliError('Falha simulada', ExitCode.Transient);
+    let stderr: string;
+
+    beforeEach(() => {
+        stderr = '';
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => ((stderr += String(chunk)), true));
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const watch = async (answers: unknown[]): Promise<{ outcome: unknown; calls: number }> => {
+        let calls = 0;
+        const callTool = async (): Promise<unknown> => {
+            if (calls === answers.length) throw new CliError('Passou do limite de leituras', ExitCode.Generic);
+            const answer: unknown = answers[calls++];
+            if (answer instanceof Error) throw answer;
+            return answer;
+        };
+        const ctx = {
+            output: { json: true, quiet: false },
+            mcp: { callTool },
+            manifest: { activeCompany: async () => undefined, observeCompany: async () => undefined }
+        } as unknown as CommandContext;
+        const deps: FollowDeps = {
+            sleep: async () => undefined,
+            interruption: () => ({
+                stopped: false,
+                signal: new Promise<void>(() => undefined),
+                abort: new AbortController().signal,
+                dispose: () => undefined
+            })
+        };
+        const outcome: unknown = await watchTask(ctx, tool('get_task'), { taskId: 'task-1' }, 1, deps).catch((error: unknown) => error);
+        return { outcome, calls };
+    };
+
+    it.each<[string, unknown]>([
+        ['data vazio', withoutTask],
+        ['sem data', { activeCompany: null }],
+        ['task nula', { data: { task: null }, activeCompany: null }],
+        ['task sem status', { data: { task: { id: 'task-1' } }, activeCompany: null }],
+        ['página HTML', '<html></html>']
+    ])('F13 %s: avisa 3 vezes e para na quarta leitura com exit 7', async (_case, answer) => {
+        const { outcome, calls } = await watch(Array.from({ length: 10 }, () => answer));
+
+        expect(outcome).toMatchObject({ message: 'A resposta veio sem a tarefa.', exitCode: 7 });
+        expect(calls).toBe(4);
+        expect(stderr.trimEnd().split('\n')).toEqual([NOTICE, NOTICE, NOTICE]);
+    });
+
+    it('F14 uma leitura boa zera a conta, e a tarefa segue até terminar', async () => {
+        const threeWithoutTask: unknown[] = [withoutTask, withoutTask, withoutTask];
+        const { outcome, calls } = await watch([...threeWithoutTask, task('running'), ...threeWithoutTask, task('completed')]);
+
+        expect(outcome).toMatchObject({ task: { id: 'task-1', status: 'completed' }, stopped: false });
+        expect(calls).toBe(8);
+    });
+
+    it('F15 falha de rede e resposta sem a tarefa somam na mesma conta', async () => {
+        const { outcome, calls } = await watch([networkFailure, withoutTask, networkFailure, withoutTask, task('completed')]);
+
+        expect(outcome).toMatchObject({ exitCode: 7 });
+        expect(calls).toBe(4);
     });
 });
 

@@ -40,6 +40,11 @@ interface AsyncOperation {
     reason?: unknown;
 }
 
+interface TaskReading {
+    result: ToolCallResult;
+    task: TaskView;
+}
+
 export interface FollowDeps {
     sleep: (ms: number, interruption: Interruption) => Promise<void>;
     interruption: () => Interruption;
@@ -109,8 +114,8 @@ export async function watchTask(
     let failures = 0;
     try {
         for (;;) {
-            const result: ToolCallResult | undefined = await invokeTool(ctx, tool, args, false, terminalIo(), interruption.abort).then(
-                (value: ToolCallResult) => ((failures = 0), value),
+            const reading: TaskReading | undefined = await readTask(ctx, tool, args, interruption.abort).then(
+                (value: TaskReading) => ((failures = 0), value),
                 (error: unknown) => {
                     if (interrupted(error, interruption)) throw stoppedWatching(String(args.taskId ?? ''));
                     if (!isTransient(error) || ++failures > MAX_TRANSIENT_FAILURES) throw error;
@@ -118,8 +123,8 @@ export async function watchTask(
                     return undefined;
                 }
             );
-            const task: TaskView | undefined = result ? taskOf(result) : undefined;
-            if (result && task) {
+            if (reading) {
+                const { result, task }: TaskReading = reading;
                 const line: string = progressLine(task);
                 if (line !== lastLine) printProgress(line, ctx.output);
                 lastLine = line;
@@ -131,6 +136,18 @@ export async function watchTask(
     } finally {
         interruption.dispose();
     }
+}
+
+async function readTask(
+    ctx: CommandContext,
+    tool: ToolManifestItem,
+    args: Record<string, unknown>,
+    signal: AbortSignal
+): Promise<TaskReading> {
+    const result: ToolCallResult = await invokeTool(ctx, tool, args, false, terminalIo(), signal);
+    const task: TaskView | undefined = taskOf(result);
+    if (!task) throw new CliError('A resposta veio sem a tarefa.', ExitCode.Transient);
+    return { result, task };
 }
 
 export function taskFailure(task: TaskView): CliError | undefined {

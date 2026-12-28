@@ -101,7 +101,7 @@ zoppy tasks resume <taskId> --answer "Clientes VIP"   # responde à pergunta da 
 zoppy tasks cancel <taskId>
 ```
 
-O pedido vai em `--brief` (o nome do campo no catálogo). `--watch` relê a tarefa a cada `--interval` segundos (padrão 3, mínimo 1) e escreve uma linha no stderr a cada mudança de status ou de passo. Concluída, sai com 0. Se falhar, for cancelada ou pausada, o estado final vai para o stdout e a CLI sai com 1, com o motivo no erro. Se a tarefa parou para perguntar, o erro traz a pergunta, as opções e o comando para responder (`zoppy tasks resume <taskId> --answer "..."`); no stdout, a pergunta vem em `question`. Ctrl+C só para de acompanhar (saída 130), sem esperar a leitura em curso: a tarefa continua, e a mensagem diz como pausar ou cancelar. Se o estado final já tinha chegado, ele vai para o stdout e a saída continua 130.
+O pedido vai em `--brief` (o nome do campo no catálogo). `--watch` relê a tarefa a cada `--interval` segundos (padrão 3, mínimo 1) e escreve uma linha no stderr a cada mudança de status ou de passo. Concluída, sai com 0. Se falhar, for cancelada ou pausada, o estado final vai para o stdout e a CLI sai com 1, com o motivo no erro. Se a tarefa parou para perguntar, o erro traz a pergunta, as opções e o comando para responder (`zoppy tasks resume <taskId> --answer "..."`); no stdout, a pergunta vem em `question`. Ctrl+C só para de acompanhar (saída 130), sem esperar a leitura em curso: a tarefa continua, e a mensagem diz como pausar ou cancelar. Se o estado final já tinha chegado, ele vai para o stdout e a saída continua 130. Falha passageira (rede, 429, 5xx ou resposta sem a tarefa) é repetida até 3 vezes seguidas, com aviso no stderr; na quarta, a CLI sai com 7.
 
 Tools assíncronas (gerar campanha, prévia de segmento) respondem "processando" com uma diretiva `poll`. A CLI consulta a mesma operação até o resultado, com o progresso no stderr, e devolve só o resultado. Pronta, sai com 0. Se falhar, inclusive já na primeira resposta, a resposta vai para o stdout e a CLI sai com 1, com o motivo no erro. Se não terminar em 30 consultas, sai com 7. `zoppy call poll ...` também espera até o resultado. Ctrl+C deixa o trabalho rodando e mostra o `zoppy call poll ...` para buscar o resultado depois; se o resultado já tinha chegado, a CLI o mostra e também sai com 130.
 
@@ -121,7 +121,7 @@ Se a análise falhar, o rascunho vai para o stdout e a saída é 1. Se ainda est
 - No JSON, caractere que agiria no terminal (controle de 8 bits, quebra de linha e direção Unicode) sai como `\uXXXX`, também em pipe. O valor lido do JSON é o mesmo.
 - stdout só leva dados; progresso, avisos e erros vão para o stderr.
 - Quando a saída é JSON, todo erro (argumento, confirmação, HTTP ou execução) sai na última linha do stderr no mesmo formato: `{"error":{"message":"...","exitCode":2,"details":{}}}`. `details` só aparece quando há. Progresso e avisos são linhas de texto antes dela.
-- `--fields task.status,task.summary`: só esses caminhos dos dados (com ponto para descer; numa lista, vale para cada item). Sem `--fields`, a saída é o envelope `{ data, activeCompany }`.
+- `--fields task.status,task.summary`: só esses caminhos dos dados (com ponto para descer; numa lista, vale para cada item). Sem `--fields`, a saída é o envelope `{ data, activeCompany }`. Se a resposta vem sem `data`, o stdout traz `null`, a saída é 0 e um aviso no stderr diz que os campos não vieram.
 - `--quiet`: sem progresso no stderr; erros continuam saindo.
 - `--verbose`: cada requisição HTTP no stderr (método, URL, cabeçalhos, corpo, status e tempo). Bearer, refresh token, ticket de upload, `confirmationId`, código e verifier do OAuth aparecem como `[redacted]`; do arquivo enviado, só o nome e o tamanho.
 - As opções globais valem antes ou depois do comando.
@@ -143,8 +143,8 @@ No terminal, a pergunta mostra a empresa ativa (a última vista pela CLI, se hou
 | 4      | sem permissão (403) ou confirmação `--yes` ausente                                        |
 | 5      | não encontrado (404)                                                                      |
 | 6      | conflito (409) ou login refeito em outro terminal antes da próxima etapa do comando       |
-| 7      | erro transitório ou de rede (429/5xx)                                                     |
-| 8      | alteração ainda em andamento no servidor: confira o estado antes de repetir               |
+| 7      | erro transitório ou de rede (429/5xx), ou resposta 200 fora do formato da API             |
+| 8      | alteração em andamento ou de resultado incerto: confira o estado antes de repetir         |
 | 130    | Ctrl+C no `--watch`, no `poll` ou na análise da planilha, mesmo com o resultado no stdout |
 
 ### Sessão

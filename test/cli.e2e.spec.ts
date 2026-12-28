@@ -324,6 +324,7 @@ describe('zoppy (binário em subprocesso, sem TTY)', () => {
         ['flag desconhecida', ['whoami', '--nao-existe'], 2],
         ['valor de opção inválido', ['company', 'list', '--page', 'x'], 2],
         ['--arg sem chave=valor', ['call', 'list', '--arg', 'semigual'], 2],
+        ['--arg com __proto__', ['call', 'list', '--arg', '__proto__.x=1'], 2],
         ['HTTP 403', ['call', 'forbidden_tool'], 4],
         ['HTTP 500', ['call', 'broken_tool'], 7],
         ['confirmação ausente', ['call', 'accept_opportunity'], 4]

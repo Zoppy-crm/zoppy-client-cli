@@ -19,13 +19,14 @@ export async function confirmEffect(
     yes: boolean,
     io: ConfirmIo = terminalIo(),
     company?: ActiveCompany | null
-): Promise<void> {
-    if (yes || !asksBeforeRunning(tool)) return;
+): Promise<boolean> {
+    if (yes || !asksBeforeRunning(tool)) return false;
     const label: string = effectLabel(tool.effect);
     if (!io.interactive) {
         throw new CliError(`${label}: ${tool.name}. Repita com --yes para confirmar.`, ExitCode.Forbidden);
     }
     await ask(io, [`${label}: ${tool.name} — ${tool.description}`, ...companyLine(company)].join('\n'));
+    return true;
 }
 
 export async function confirmChallenge(

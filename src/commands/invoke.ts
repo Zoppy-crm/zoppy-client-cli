@@ -24,7 +24,8 @@ export async function invokeTool(
     io: ConfirmIo = terminalIo(),
     signal?: AbortSignal
 ): Promise<ToolCallResult> {
-    if (!(await serverAsks(ctx, tool, yes))) await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany());
+    const confirmedLocally: boolean =
+        !(await serverAsks(ctx, tool, yes)) && (await confirmEffect(tool, yes, io, await ctx.manifest.activeCompany()));
     let required: ConfirmationRequiredError;
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, undefined, signal));
@@ -34,6 +35,7 @@ export async function invokeTool(
     }
     const company: ActiveCompany | null | undefined = await ctx.manifest.activeCompany();
     if (yes) printProgress(`Confirmado com --yes: ${required.challenge.summary ?? tool.name}`, ctx.output);
+    else if (confirmedLocally) printProgress(`Confirmado: ${required.challenge.summary ?? tool.name}`, ctx.output);
     else await confirmChallenge(tool, required.challenge, io, company);
     try {
         return await observed(ctx, tool, () => ctx.mcp.callTool(tool.name, args, required.challenge.confirmationId, signal));

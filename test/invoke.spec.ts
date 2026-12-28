@@ -274,6 +274,93 @@ describe('invokeTool', () => {
         expect(io.questions).toHaveLength(1);
         expect(tty.state.calls).toEqual([]);
     });
+
+    it('I19 no terminal com API antiga (sem alwaysConfirms) que devolve desafio: pergunta uma vez só e envia os dois POSTs', async () => {
+        const { ctx, state } = fakeContext([challenge('conf-1'), ok], false);
+        const io = terminal('s');
+        const sensitive = tool('accept_opportunity', 'irreversible');
+
+        const result = await invokeTool(ctx, sensitive, { opportunityId: 'opp-1' }, false, io);
+
+        expect(result).toEqual(ok);
+        expect(io.questions).toHaveLength(1);
+        expect(io.questions[0]).toContain('accept_opportunity');
+        expect(state.calls).toEqual([undefined, 'conf-1']);
+
+        const next = fakeContext([challenge('conf-2'), ok], false);
+        const nextIo = terminal('n');
+        const nextError = (await invokeTool(next.ctx, sensitive, { opportunityId: 'opp-2' }, false, nextIo).catch(
+            (e: unknown) => e
+        )) as CliError;
+
+        expect(nextError.exitCode).toBe(4);
+        expect(nextIo.questions).toHaveLength(1);
+        expect(next.state.calls).toEqual([]);
+    });
+
+    it('I20 API antiga sem alwaysConfirms: não faz 1 pergunta e 0 POST; alwaysConfirms true faz 1 pergunta no desafio; fora de TTY sai com 4 e 0 POST', async () => {
+        const refused = fakeContext([challenge('conf-1'), ok], false);
+        const no = terminal('n');
+        const refusedError = (await invokeTool(refused.ctx, tool('accept_opportunity', 'irreversible'), {}, false, no).catch(
+            (e: unknown) => e
+        )) as CliError;
+
+        const remote = fakeContext([challenge('conf-1'), ok], true);
+        const yes = terminal('s');
+        await invokeTool(remote.ctx, tool('accept_opportunity', 'irreversible'), {}, false, yes);
+
+        const outside = fakeContext([challenge('conf-1'), ok], false);
+        const nonTty: ConfirmIo = { interactive: false, ask: async () => 's' };
+        const outsideError = (await invokeTool(outside.ctx, tool('accept_opportunity', 'irreversible'), {}, false, nonTty).catch(
+            (e: unknown) => e
+        )) as CliError;
+
+        expect(refusedError.exitCode).toBe(4);
+        expect(no.questions).toHaveLength(1);
+        expect(refused.state.calls).toEqual([]);
+        expect(yes.questions).toHaveLength(1);
+        expect(yes.questions[0]).toContain('Editar o modelo em uso "Boas-vindas".');
+        expect(remote.state.calls).toEqual([undefined, 'conf-1']);
+        expect(outsideError.exitCode).toBe(4);
+        expect(outsideError.details).toBeUndefined();
+        expect(outside.state.calls).toEqual([]);
+    });
+
+    it('I21 ação sensível com catálogo já guardado e falha na releitura obrigatória sai com erro, sem perguntar e sem POST', async () => {
+        const cacheDir = await mkdtemp(join(tmpdir(), 'zoppy-invoke-refresh-'));
+        try {
+            const sensitive: ToolManifestItem = { ...tool('schedule_campaign_proposal', 'irreversible'), alwaysConfirms: true };
+            const session = { env: 'prod', apiUrl: 'https://api', clientId: 'dcr_1', scope: 'mcp:operate' } as Session;
+            const sessions = new SessionManager(
+                { read: async () => ({ activeEnv: 'prod', sessions: { prod: session } }) } as unknown as SessionStore,
+                undefined
+            );
+            let listCalls = 0;
+            let toolCalls = 0;
+            const mcp = {
+                listTools: async (): Promise<ToolManifestItem[]> => {
+                    listCalls += 1;
+                    if (listCalls === 1) return [sensitive];
+                    throw new CliError('Falha ao ler o catálogo de tools.', 7);
+                },
+                callTool: async (): Promise<ToolCallResult> => ((toolCalls += 1), ok)
+            } as unknown as McpClient;
+            const manifest = new ManifestService(new ManifestCache(cacheDir), mcp, sessions);
+            await manifest.observeCompany({ id: 'c-1', name: 'Loja Exemplo' });
+            await manifest.tools();
+            const ctx = { output: { json: true, quiet: true }, mcp, manifest, sessions } as unknown as CommandContext;
+            const io = terminal('s');
+
+            const error = (await invokeTool(ctx, sensitive, { proposalId: 'prop-1' }, false, io).catch((e: unknown) => e)) as CliError;
+
+            expect(error.exitCode).toBe(7);
+            expect(listCalls).toBe(2);
+            expect(io.questions).toEqual([]);
+            expect(toolCalls).toBe(0);
+        } finally {
+            await rm(cacheDir, { recursive: true, force: true });
+        }
+    });
 });
 
 describe('invokeTool com o login refeito em outro terminal', () => {

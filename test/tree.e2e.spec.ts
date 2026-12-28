@@ -441,6 +441,7 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
         const accepted = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1', '--yes', '--verbose'], env);
 
         expect(accepted.code).toBe(0);
+        expect(accepted.stdout).not.toContain('conf-');
         expect(accepted.stderr).toContain('"confirmationId":"[redacted]"');
         expect(accepted.stderr).not.toContain('conf-');
         const postBodies: string[] = accepted.stderr.split('\n').filter((line: string) => line.startsWith('   body: {"arguments":'));
@@ -452,5 +453,33 @@ describe('zoppy: comandos gerados do manifesto, cache e confirmação do servido
             { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' } },
             { name: 'schedule_campaign_proposal', args: { proposalId: 'prop-1' }, confirmationId: 'conf-1' }
         ]);
+    });
+
+    it('T21 ação sensível com catálogo já guardado e falha na releitura obrigatória sai com erro e não envia POST', async () => {
+        await start();
+        api.addTool({
+            name: 'schedule_campaign_proposal',
+            domain: 'campanhas',
+            cliPath: 'campaigns.proposals.schedule',
+            effect: 'irreversible',
+            description: 'Agenda uma proposta de campanha.',
+            inputSchema: { type: 'object', properties: { proposalId: { type: 'string' } }, required: ['proposalId'] },
+            alwaysConfirms: true
+        });
+        await runCli(['whoami'], env);
+        await runCli(['tools', 'list'], env);
+        const cached = JSON.parse(await readFile(join(dir, 'cache', 'manifest-custom.json'), 'utf8')) as {
+            tools: Array<{ name: string; alwaysConfirms?: boolean }>;
+        };
+        expect(cached.tools.find((item) => item.name === 'schedule_campaign_proposal')?.alwaysConfirms).toBe(true);
+        api.replaceAnswer({ path: '/api/mcp/tools', body: '<html>erro</html>' });
+
+        const failed = await runCli(['campaigns', 'proposals', 'schedule', '--proposal-id', 'prop-1'], env);
+
+        expect(failed.code).toBe(7);
+        expect(failed.stdout).toBe('');
+        expect(JSON.parse(failed.stderr).error.exitCode).toBe(7);
+        expect(api.replacedAnswers()).toBe(1);
+        expect(api.calls.filter((call) => call.name === 'schedule_campaign_proposal')).toEqual([]);
     });
 });
